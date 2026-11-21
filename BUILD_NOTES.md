@@ -11,7 +11,9 @@ sermon number from No. 1 to No. 3,563 · 24,786,530 words.**
 ## Running-head and promo cleanup — 2026-11-21
 
 The Spurgeon Gems re-typesets left two kinds of site furniture inside some
-Pulpit sermon texts. Both are now removed from `text`, in 22 files:
+Pulpit sermon texts. Both are now removed from `text` — and from each
+volume's trailing `full_text` field, which carried the same furniture —
+in 22 files:
 
 - **Running heads** — lines of the form `6 The Immutability of God Sermon #1`
   (page number, sermon title, sermon number; mirrored on facing pages).
