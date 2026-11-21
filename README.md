@@ -11,7 +11,7 @@
 | [The Sword and the Trowel](#the-sword-and-the-trowel--18651892) | Annual volumes 1865–1892 | 28 files · 6,479 articles |
 
 **Pulpit totals: 63 volumes · 3,561 sermon records covering every published number,
-No. 1 to No. 3,563 · 24,795,244 words.** All underlying works are public domain.
+No. 1 to No. 3,563 · 24,786,530 words.** All underlying works are public domain.
 
 Every sermon carries, beside its cleaned full text: the **text taken** (the scripture
 passage preached from, parsed and normalized — identified for 98.8% of sermons),
@@ -153,7 +153,7 @@ in [BUILD_NOTES.md](BUILD_NOTES.md).
 Spurgeon's monthly magazine, edited by him from its founding in 1865 until his death
 in January 1892. All 28 annual volumes of his era are here — one JSON file per
 annual volume, split to individual articles with authors as printed: **6,479
-article records, 10,824,332 words**, tagged with the same schema-1.1 methodology
+article records, 10,824,213 words**, tagged with the same schema-1.1 methodology
 as the Pulpit set. Sources: public-domain scans via Theology on the Web,
 cross-checked against Internet Archive copies for 1866, 1867, 1882 and 1889.
 The files live in [sword-and-the-trowel/](sword-and-the-trowel/); see that

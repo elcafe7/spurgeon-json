@@ -8,7 +8,7 @@ metadata, and also carries the cleaned full text of the year's issues
 in order. This set parallels the Spurgeon Pulpit JSON set and reuses its
 methods and tagging (see `TAGGING_NOTES.md`).
 
-**Totals: 6,479 article records; 10,824,332 words of article text.**
+**Totals: 6,479 article records; 10,824,213 words of article text.**
 
 ## Contents of each file
 

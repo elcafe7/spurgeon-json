@@ -6,7 +6,32 @@ Pulpit** (Vols. 7–63, 1861–1917, the later volumes posthumous). All
 volumes are public domain.
 
 **Totals: 63 volumes · 3,561 sermon records covering every published
-sermon number from No. 1 to No. 3,563 · 24,795,244 words.**
+sermon number from No. 1 to No. 3,563 · 24,786,530 words.**
+
+## Running-head and promo cleanup — 2026-11-21
+
+The Spurgeon Gems re-typesets left two kinds of site furniture inside some
+Pulpit sermon texts. Both are now removed from `text`, in 22 files:
+
+- **Running heads** — lines of the form `6 The Immutability of God Sermon #1`
+  (page number, sermon title, sermon number; mirrored on facing pages).
+  1,119 lines in five volumes (New Park Street vols. 1, 2, 5, 6 and
+  Metropolitan Tabernacle vol. 7). Each removed head is preserved as
+  metadata: the sermon record now carries `page_breaks`, a list of
+  `{"page": N, "offset": M}` entries giving the printed page number and
+  the character offset in the cleaned text where that page's text begins.
+  Page sequences were verified strictly increasing in every sermon.
+- **Promo footers** — 59 fused insertions of spurgeongems.org advertising
+  ("read/download, by God's grace, all 63 volumes of C. H. Spurgeon
+  sermons…", "read/download the entire sermon free of charge at…"). The
+  deterministic ad strings were cut; a few spots where the footer was
+  character-interleaved with the sermon text in the source extraction
+  retain fragments of the damage (no text was invented to repair them).
+
+Net effect: 8,714 furniture words removed; Pulpit total 24,795,244 →
+24,786,530 words. Sermon and article counts are unchanged, the bracketed
+Gems cross-reference insertions were deliberately kept, and the full
+removal log is reproducible from this repository's history.
 
 ## Contents of each file
 
