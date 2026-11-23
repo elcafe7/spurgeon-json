@@ -8,7 +8,7 @@ metadata, and also carries the cleaned full text of the year's issues
 in order. This set parallels the Spurgeon Pulpit JSON set and reuses its
 methods and tagging (see `TAGGING_NOTES.md`).
 
-**Totals: 6,479 article records; 10,824,213 words of article text.**
+**Totals: 6,479 article records; 10,824,196 words of article text.**
 
 ## Contents of each file
 
@@ -224,6 +224,15 @@ touched by a text fix). Spot verification re-rendered source pages
 across six years (1865 sympathy; 1873 intellectual; 1880 various;
 1885 enough; 1889 remain; 1892 between) — every sampled fix matches
 print exactly.
+
+**Later patch (2026-11-23).** The column-interleaved garble in "The
+Fall of Jericho" (1865, article 8) was replaced with a clean
+transcription from the printed page; the garbled reading is preserved
+verbatim in that article's `notes`. The article's proper nouns were
+re-tagged from the clean text (1 → 7 entries; the set total is now
+34,019), and the article word count moved again: 10,824,213 →
+10,824,196 (−17). Article counts, segmentation and month boundaries
+are unchanged.
 
 | Year | Harper flags | Whitelist-disposed | Fixes applied |
 |------|-------------:|-------------------:|--------------:|

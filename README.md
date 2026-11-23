@@ -153,7 +153,7 @@ in [BUILD_NOTES.md](BUILD_NOTES.md).
 Spurgeon's monthly magazine, edited by him from its founding in 1865 until his death
 in January 1892. All 28 annual volumes of his era are here — one JSON file per
 annual volume, split to individual articles with authors as printed: **6,479
-article records, 10,824,213 words**, tagged with the same schema-1.1 methodology
+article records, 10,824,196 words**, tagged with the same schema-1.1 methodology
 as the Pulpit set. Sources: public-domain scans via Theology on the Web,
 cross-checked against Internet Archive copies for 1866, 1867, 1882 and 1889.
 The files live in [sword-and-the-trowel/](sword-and-the-trowel/); see that
