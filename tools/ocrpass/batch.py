@@ -207,13 +207,16 @@ def _deleted(original, replacement):
     return out
 
 
-def import_results(results_path, cands, manifest, root=ROOT):
+def import_results(results_path, cands, manifest, root=ROOT, detail=None):
     """Map a Batch results file back to sidecar rows. Returns (new_rows, report).
 
     A new row is status 'pending' only if it passes the validator; otherwise it is kept as 'blocked' with the
     reasons in decision_note, so nothing a model says is lost and nothing unchecked reaches review as valid.
     Answers are matched to targets inside their own request (by number, or by a repaired id for older result files);
-    two different answers for the same target are both dropped and counted as conflicts."""
+    two different answers for the same target are both dropped and counted as conflicts.
+    If `detail` is a dict it is filled with the id lists behind the counts: missing, null, unchanged."""
+    detail = detail if detail is not None else {}
+    detail.update(missing=[], null=[], unchanged=[])
     by_id = {c["id"]: c for c in cands}
     by_key = {r["key"]: r["targets"] for r in manifest["requests"]}
     expected = {t for r in manifest["requests"] for t in r["targets"]}
@@ -258,9 +261,11 @@ def import_results(results_path, cands, manifest, root=ROOT):
         rep["answered"] += 1
         if repl is None:
             rep["null"] += 1
+            detail["null"].append(cid)
             continue
         if not isinstance(repl, str) or repl == c["original"]:
             rep["unchanged"] += 1
+            detail["unchanged"].append(cid)
             continue
         key = (c["file"], c["record"])
         if key not in texts:
@@ -282,7 +287,8 @@ def import_results(results_path, cands, manifest, root=ROOT):
         else:
             rep["pending"] += 1
         rows.append(row)
-    rep["missing"] = len(expected - {c for c, v in got.items() if v is not Ellipsis})
+    detail["missing"] = sorted(expected - {c for c, v in got.items() if v is not Ellipsis})
+    rep["missing"] = len(detail["missing"])
     return rows, rep
 
 

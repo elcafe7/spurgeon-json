@@ -253,6 +253,23 @@ def cmd_passb_import(a):
     print(json.dumps(rep), f"-> {out}")
 
 
+def cmd_review_site(a):
+    root = Path(a.root).resolve()
+    src = Path(a.sidecars)
+    summ = json.loads((src / "passB-summary.json").read_text(encoding="utf-8"))
+    files = sorted(src.glob("st-*.jsonl.gz"))
+    render.render_site(files, a.out_dir, summ, BASE_COMMIT)
+    print(f"wrote {len(files)} volume pages + index.html to {a.out_dir}")
+
+
+def cmd_passb_collate(a):
+    import collate
+    summary, tot = collate.collate(a.run, a.out_dir, Path(a.root).resolve())
+    for y, v in summary.items():
+        print(y, json.dumps({k: v[k] for k in v if k != "runs"}))
+    print("total", json.dumps(tot))
+
+
 def cmd_passb_estimate(a):
     root = Path(a.root).resolve()
     an = passa.analyse_files(scope_files(a.scope, root), load_vocab(), root)
@@ -287,6 +304,9 @@ def main(argv=None):
     s.add_argument("--scenario", default="core", choices=list(passa.SCENARIOS)); s.add_argument("--per-request", type=int, default=batch.WINDOWS_PER_REQUEST)
     s.add_argument("--model", default="gemini-4-hydrogen"); s.set_defaults(fn=cmd_passb_export)
     s = sp.add_parser("passb-import"); s.add_argument("results"); s.add_argument("--manifest", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_passb_import)
+    s = sp.add_parser("review-site"); s.add_argument("--sidecars", required=True, help="folder written by passb-collate"); s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_review_site)
+    s = sp.add_parser("passb-collate"); s.add_argument("--run", action="append", required=True, help="downloaded workflow artifact folder (repeat; later overrides earlier)")
+    s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_passb_collate)
     s = sp.add_parser("passb-estimate"); s.add_argument("--scope", default="all-st"); s.set_defaults(fn=cmd_passb_estimate)
 
     a = p.parse_args(argv)

@@ -26,6 +26,8 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(page_path.as_uri())
     cards = pg.locator("article.card")
+    has_cands = pg.locator("#tabC").is_visible()
+    pg.select_option("#fSrc", "A")               # Pass A rows are never blocked; blocked Gemini rows have no buttons
     assert cards.count() == 100, cards.count()
     total = pg.inner_text("#cnt")
     assert "pending" in total, total
@@ -60,6 +62,7 @@ with sync_playwright() as p:
     pg.fill("#fQ", "")
     # persistence across reload
     pg.reload()
+    pg.select_option("#fSrc", "A")
     assert "accepted" in pg.locator("article.card").nth(0).get_attribute("class")
     # export
     with pg.expect_download() as dl:
@@ -67,10 +70,18 @@ with sync_playwright() as p:
     dl.value.save_as(out)
     lines = [json.loads(l) for l in out.read_text().splitlines() if l.strip()]
     assert lines == [{"id": first_id, "status": "accepted"}], lines
-    # candidates tab is read-only
-    pg.click("#tabC")
-    assert pg.locator("article.card").count() == 100 and pg.locator("article.card button").count() == 0
-    assert pg.is_disabled("#bAccAll")
+    # candidates tab is read-only (per-volume pages have none)
+    if has_cands:
+        pg.click("#tabC")
+        assert pg.locator("article.card").count() == 100 and pg.locator("article.card button").count() == 0
+        assert pg.is_disabled("#bAccAll")
+    # blocked rows cannot be decided
+    pg.select_option("#fSrc", "")
+    pg.select_option("#fSt", "blocked")
+    if pg.locator("article.card").count():
+        assert pg.locator("article.card button").count() == 0
+        pg.locator("article.card").nth(0).focus(); pg.keyboard.press("a")
+        assert "accepted" not in pg.locator("article.card").nth(0).get_attribute("class")
     # layout: no horizontal overflow at phone width
     pg.set_viewport_size({"width": 390, "height": 800})
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")

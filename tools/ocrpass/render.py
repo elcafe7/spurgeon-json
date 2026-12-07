@@ -15,12 +15,14 @@ def _slim(row):
     return {k: row[k] for k in KEEP if k in row and row[k] is not None}
 
 
-def render(edits, cands, out_path, title="OCR purge review", base_commit=""):
+def render(edits, cands, out_path, title="OCR purge review", base_commit="", index_link=False):
     payload = json.dumps({"title": title, "base": base_commit, "edits": [_slim(r) for r in edits],
                           "cands": [_slim(r) for r in cands]}, ensure_ascii=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") \
                      .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     html = TEMPLATE.replace("/*DATA*/", payload)
+    if index_link:
+        html = html.replace('<h1 id="ttl"></h1>', '<h1 id="ttl"></h1><div class="bar"><a href="index.html">&larr; all volumes</a></div>', 1)
     Path(out_path).write_text(html, encoding="utf-8")
 
 
@@ -40,7 +42,7 @@ button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visi
 .count{color:var(--mut)}
 main{max-width:980px;margin:0 auto;padding:1rem}
 .card{background:#fff;border:1px solid var(--line);border-left:6px solid var(--line);border-radius:8px;padding:.7rem .9rem;margin:.6rem 0}
-.card.accepted{border-left-color:var(--ok)}.card.rejected{border-left-color:var(--no);opacity:.75}
+.card.blocked{border-left-color:#b08900;opacity:.7}.card.accepted{border-left-color:var(--ok)}.card.rejected{border-left-color:var(--no);opacity:.75}
 .card.sel{box-shadow:0 0 0 2px var(--acc)}
 .meta{font:13px system-ui,sans-serif;color:var(--mut);display:flex;flex-wrap:wrap;gap:.2rem .9rem}
 .diff{font:15px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;margin:.4rem 0}
@@ -62,7 +64,7 @@ main{max-width:980px;margin:0 auto;padding:1rem}
 <label>Source <select id="fSrc"><option value="">all</option><option value="A">Pass A (deterministic)</option><option value="B">Gemini Pass B</option></select></label>
 <label>Category <select id="fCat"><option value="">all</option></select></label>
 <label>Rule <select id="fRule"><option value="">all</option></select></label>
-<label>Status <select id="fSt"><option value="">all</option><option>pending</option><option>accepted</option><option>rejected</option></select></label>
+<label>Status <select id="fSt"><option value="">all</option><option>pending</option><option>accepted</option><option>rejected</option><option value="blocked">blocked (validator said no)</option></select></label>
 <label>Min confidence <input id="fConf" type="number" min="0" max="1" step="0.01" value="0" style="width:5.5rem"></label>
 <label>Search <input id="fQ" type="search" placeholder="text or id"></label>
 <button id="bAccAll" title="Accept every pending edit that matches the filters">Accept shown</button>
@@ -112,7 +114,7 @@ function card(r, i){
   const w = document.createElement("div"); w.className = "why";
   w.textContent = r.rationale + (r.candidates && r.candidates.length ? "  Candidates: " + r.candidates.join(", ") : "") + (r.decision_note ? "  Note: " + r.decision_note : "");
   d.appendChild(w);
-  if (tab === "E") {
+  if (tab === "E" && st(r) !== "blocked") {
     const a = document.createElement("div"); a.className = "acts";
     [["Accept", "accepted", "on-a"], ["Reject", "rejected", "on-r"], ["Undo", "pending", ""]].forEach(([lab, s, cls]) => {
       const b = document.createElement("button"); b.textContent = lab; if (st(r) === s && cls) b.className = cls;
@@ -122,7 +124,7 @@ function card(r, i){
   d.addEventListener("focus", () => { sel = i; });
   return d;
 }
-function set(r, s){ if (s === "pending") delete dec[r.id]; else dec[r.id] = {status: s}; save(); }
+function set(r, s){ if (r.status === "blocked") return; if (s === "pending") delete dec[r.id]; else dec[r.id] = {status: s}; save(); }
 function render(){
   view = filtered(); const pages = Math.max(1, Math.ceil(view.length / PAGE)); page = Math.min(page, pages - 1);
   const list = $("list"); list.textContent = "";
@@ -158,6 +160,36 @@ $("bExp").addEventListener("click", () => {
 $("fImp").addEventListener("change", ev => { const f = ev.target.files[0]; if (!f) return; f.text().then(t => {
   t.split("\n").filter(Boolean).forEach(l => { try { const o = JSON.parse(l); if (o.id && ["accepted", "rejected", "pending"].includes(o.status)) { if (o.status === "pending") delete dec[o.id]; else dec[o.id] = {status: o.status}; } } catch (e) {} });
   save(); render(); }); });
+if (!D.cands.length) $("tabC").style.display = "none";
 render();
 </script></body></html>
 """
+
+
+def render_site(sidecars, out_dir, summary, base_commit=""):
+    """One page per volume (rows come from the per-volume sidecar), plus an index with the counts and links."""
+    import html as _h
+    from sidecar import read_rows
+    out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+    for sc in sorted(sidecars):
+        rows = read_rows(sc)
+        y = Path(sc).name.split(".")[0].split("-")[-1]
+        render(rows, [], out_dir / f"st-{y}.html", title=f"Sword and the Trowel {y}: OCR review (Pass A + Gemini Pass B)",
+               base_commit=base_commit, index_link=True)
+    cols = ["passA_edits", "pending", "blocked", "null", "unchanged", "missing"]
+    heads = ["Pass A edits", "Gemini pending", "Gemini blocked", "answered null", "unchanged", "missing"]
+    tr = "".join(
+        f'<tr><td><a href="st-{_h.escape(y)}.html">{_h.escape(y)}</a></td>' + "".join(f"<td>{v[c]:,}</td>" for c in cols) + "</tr>"
+        for y, v in sorted(summary["volumes"].items()))
+    tot = "<tr><th>Total</th>" + "".join(f"<th>{summary['total'][c]:,}</th>" for c in cols) + "</tr>"
+    page = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        "<title>OCR review: Sword and the Trowel</title><style>body{font:16px/1.5 Georgia,serif;background:#faf8f3;color:#1d1b17;max-width:980px;margin:1rem auto;padding:0 1rem}"
+        "table{border-collapse:collapse;width:100%;font:15px system-ui,sans-serif}th,td{border-bottom:1px solid #d9d3c5;padding:.35rem .5rem;text-align:right}"
+        "th:first-child,td:first-child{text-align:left}a{color:#1b5e8c}</style></head><body>"
+        "<h1>Sword and the Trowel: OCR purge review</h1>"
+        "<p>One page per volume, Pass A (deterministic) and Gemini Pass B rows together. Open a volume, accept or reject, export "
+        "<code>decisions.jsonl</code>, then <code>ocrpass.py --edits edits/st/st-YYYY.jsonl.gz import-decisions decisions.jsonl</code>. Nothing here changes a volume until <code>apply</code>.</p>"
+        "<table><thead><tr><th>Volume</th>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead><tbody>" + tr + "</tbody><tfoot>" + tot + "</tfoot></table>"
+        f"<p>Base commit {_h.escape(base_commit[:8])}. Pass B counts are per target; &ldquo;missing&rdquo; targets got no usable answer.</p></body></html>")
+    (out_dir / "index.html").write_text(page, encoding="utf-8")
