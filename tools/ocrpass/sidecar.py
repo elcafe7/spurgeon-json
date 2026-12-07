@@ -16,7 +16,7 @@ def read_rows(path):
 
 
 # Caps on what one sidecar may expand to (a per-volume file is a few MB uncompressed; the whole magazine is ~30 MB).
-GZ_MAX_BYTES = 512 * 1024 * 1024
+GZ_MAX_BYTES = 128 * 1024 * 1024
 GZ_CHUNK = 1024 * 1024
 
 

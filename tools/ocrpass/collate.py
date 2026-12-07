@@ -7,6 +7,7 @@ Output: <out>/st-YYYY.jsonl.gz holding that volume's Pass A edits and Pass B row
 base commit, plus <out>/passB-summary.json (per-volume counts) and <out>/passB-missing.txt (target ids nobody answered)."""
 import json
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -22,6 +23,26 @@ def year_of(row):
     return m.group(1) if m else None
 
 
+PRIOR_FILE_MAX_BYTES = 5 * 1024 * 1024     # passB-summary.json is ~6 KB and passB-missing.txt a few KB
+
+
+def _read_capped(path, cap=None):
+    """Read a small text file. Refuses symlinks and files over the cap (checked before reading and while reading)."""
+    cap = PRIOR_FILE_MAX_BYTES if cap is None else cap
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError(f"{path} is a symlink")
+    if not path.is_file():
+        raise ValueError(f"{path} is not a regular file")
+    if path.stat().st_size > cap:
+        raise ValueError(f"{path} is {path.stat().st_size} bytes; the cap is {cap}")
+    with open(path, "rb") as f:
+        data = f.read(cap + 1)
+    if len(data) > cap:
+        raise ValueError(f"{path} is over the {cap}-byte cap")
+    return data.decode("utf-8")
+
+
 def collate(run_dirs, out_dir, root=ROOT, prior_dir=None):
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     a_rows = {}                                   # id -> Pass A edit row
@@ -34,8 +55,13 @@ def collate(run_dirs, out_dir, root=ROOT, prior_dir=None):
         # start from the sidecars already in the repository (written by an earlier collate) instead of old artifacts,
         # then let the new run(s) override the targets they answered
         prior_dir = Path(prior_dir)
-        old = json.loads((prior_dir / "passB-summary.json").read_text(encoding="utf-8"))
+        if prior_dir.is_symlink():
+            raise ValueError(f"--prior folder {prior_dir} is a symlink")
+        old = json.loads(_read_capped(prior_dir / "passB-summary.json"))
         for sc in sorted(prior_dir.glob("st-*.jsonl.gz")):
+            if sc.is_symlink():
+                print(f"skipping symlink {sc}", file=sys.stderr)
+                continue
             for r in sidecar.read_rows(sc):
                 y = year_of(r)
                 if r["pass"] == "A":
@@ -45,7 +71,7 @@ def collate(run_dirs, out_dir, root=ROOT, prior_dir=None):
                     b_rows[cid] = r
                     outcome[cid] = r["status"]
                     cand_year[cid] = y
-        for line in (prior_dir / "passB-missing.txt").read_text(encoding="utf-8").splitlines():
+        for line in _read_capped(prior_dir / "passB-missing.txt").splitlines():
             cid = line.strip()
             if cid:
                 outcome.setdefault(cid, "missing")
@@ -85,6 +111,8 @@ def collate(run_dirs, out_dir, root=ROOT, prior_dir=None):
     summary = {}
     for y in sorted(k for k in per.keys() | {cand_year[c] for c in outcome} if k):
         rows = per[y]["rows"]
+        if not isinstance(y, str) or not re.fullmatch(r"\d{4}", y):
+            raise ValueError(f"refusing to write a sidecar for a volume name that is not four digits: {y!r}")
         sidecar.write_rows(out_dir / f"st-{y}.jsonl.gz", rows)
         cnt = defaultdict(int)
         for cid, o in outcome.items():

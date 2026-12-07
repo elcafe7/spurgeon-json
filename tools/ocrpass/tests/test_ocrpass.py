@@ -11,6 +11,7 @@ import batch  # noqa: E402
 import render  # noqa: E402
 import ocrpass  # noqa: E402
 import sidecar  # noqa: E402
+import collate  # noqa: E402
 import validate  # noqa: E402
 from common import BASE_COMMIT, dump_volume  # noqa: E402
 
@@ -385,6 +386,44 @@ class Collate(unittest.TestCase):
         self.assertEqual((self.d / "out2/passB-missing.txt").read_text(), "")
 
 
+    def test_prior_symlink_folder_and_symlink_sidecars_and_caps(self):
+        import collate
+        r1 = self.run_dir("r1", [{"n": 1, "replacement": "righteousness"}])
+        out = self.d / "out"
+        self.collate.collate([r1], out, self.d)
+        link = self.d / "prior-link"; link.symlink_to(out, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.collate.collate([], self.d / "o1", self.d, link)
+        # a symlinked sidecar inside the prior folder is skipped, not read
+        real = out / "st-1999.jsonl.gz"
+        moved = self.d / "elsewhere.jsonl.gz"; moved.write_bytes(real.read_bytes())
+        real.unlink(); real.symlink_to(moved)
+        summary, tot = self.collate.collate([], self.d / "o2", self.d, out)
+        self.assertEqual(tot["pending"], 0)
+        real.unlink(); real.write_bytes(moved.read_bytes())
+        # caps on summary and missing files
+        old = collate.PRIOR_FILE_MAX_BYTES
+        try:
+            collate.PRIOR_FILE_MAX_BYTES = 10
+            with self.assertRaises(ValueError):
+                self.collate.collate([], self.d / "o3", self.d, out)
+        finally:
+            collate.PRIOR_FILE_MAX_BYTES = old
+        (out / "passB-summary.json").unlink(); (out / "passB-summary.json").symlink_to(moved)
+        with self.assertRaises(ValueError):
+            self.collate.collate([], self.d / "o4", self.d, out)
+
+    def test_output_volume_name_must_be_four_digits(self):
+        r1 = self.run_dir("r1", [{"n": 1, "replacement": "righteousness"}])
+        out = self.d / "out"
+        self.collate.collate([r1], out, self.d)
+        # a missing-target id whose year part is not four digits must not become an output file name
+        (out / "passB-missing.txt").write_text("C-st../../x-a1-1\n")
+        with self.assertRaises(ValueError):
+            self.collate.collate([], self.d / "o5", self.d, out)
+        self.assertFalse((self.d / "o5" / "st-../../x.jsonl.gz").exists())
+        self.assertFalse((self.d.parent / "x.jsonl.gz").exists())
+
 class SidecarGz(unittest.TestCase):
     def test_chunked_gzip_read_and_decompressed_cap(self):
         d = Path(tempfile.mkdtemp())
@@ -400,6 +439,14 @@ class SidecarGz(unittest.TestCase):
                 sidecar.read_rows(d / "s.jsonl.gz")
         finally:
             sidecar.GZ_CHUNK, sidecar.GZ_MAX_BYTES = old_chunk, old_cap
+
+    def test_largest_volume_sidecar_loads_under_the_128_mib_cap(self):
+        self.assertEqual(sidecar.GZ_MAX_BYTES, 128 * 1024 * 1024)
+        files = sorted(Path(collate.ROOT, "edits/st").glob("st-*.jsonl.gz"))
+        if not files:
+            self.skipTest("no committed sidecars")
+        biggest = max(files, key=lambda f: f.stat().st_size)
+        self.assertGreater(len(sidecar.read_rows(biggest)), 1000)
 
     def test_review_pages_have_csp(self):
         d = Path(tempfile.mkdtemp())
