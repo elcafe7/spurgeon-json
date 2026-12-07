@@ -5,7 +5,9 @@ Nothing in this module calls the network. `export_requests` writes the request f
 replacement through the same validator as Pass A, so a model can only ever produce a *pending* edit that
 a human still accepts or rejects. Nothing is spent until someone uploads the file.
 
-Request line (Batch API JSONL):  {"key": "<request id>", "request": {contents, system_instruction, generation_config}}
+Request line (Batch API JSONL):  {"key": "<request id>", "request": {contents, systemInstruction, generationConfig}}
+(a GenerateContentRequest in the REST field spelling: camelCase, as in
+https://ai.google.dev/api/batch-mode and the JSONL examples at https://ai.google.dev/gemini-api/docs/batch-api)
 Result line:                     {"key": "<request id>", "response": {...candidates[0].content.parts[0].text...}}
 Each request carries several windows; each window carries several targets; each target has the candidate id
 ("C-st1865-a156-707"), which is also the key inside the model's JSON answer.
@@ -102,9 +104,9 @@ def export_requests(cands, out_dir, root=ROOT, classes=None, per_request=WINDOWS
         group = wins[i:i + per_request]
         key = f"ocrB-{i // per_request:05d}"
         req = {"contents": [{"role": "user", "parts": [{"text": _prompt(group)}]}],
-               "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-               "generation_config": {"temperature": 0, "response_mime_type": "application/json",
-                                     "response_schema": RESPONSE_SCHEMA}}
+               "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+               "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                    "responseSchema": RESPONSE_SCHEMA}}
         lines.append(json.dumps({"key": key, "request": req}, ensure_ascii=False))
         manifest_reqs.append(dict(key=key, windows=len(group), targets=[t["id"] for w in group for t in w["targets"]],
                                   chars=sum(w["b"] - w["a"] for w in group)))
@@ -200,6 +202,35 @@ PER_TARGET_IN = 14           # target line (id, text, hint) in tokens
 PER_WINDOW_IN = 12           # '### Window n' framing + 'Targets:' lines
 PER_TARGET_OUT = 50          # one JSON answer object
 THINK_PER_WINDOW = 150       # thinking allowance if the model cannot switch it off
+
+
+def price_for(model, when="2026-12"):
+    """Price row for a model name (None when unknown). gemini-3.8-flash uses the price in force at `when`."""
+    if model in PRICES:
+        return PRICES[model]
+    for k, p in PRICES.items():
+        if k.split(" ")[0] == model:
+            if "to 31 Dec 2026" in k and when > "2026-12":
+                continue
+            if "from 1 Jan 2027" in k and when <= "2026-12":
+                continue
+            return p
+    return None
+
+
+def estimate_for_manifest(manifest, model, when="2026-12"):
+    """Cost range (standard and batch) for an exported manifest, or None for an unpriced model."""
+    p = price_for(model, when)
+    chars = sum(r["chars"] for r in manifest["requests"])
+    e = estimate(manifest["windows"], chars, manifest["targets"], per_request=max(1, round(manifest["windows"] / max(1, len(manifest["requests"])))))
+    if p is None:
+        return dict(e, model=model, priced=False)
+    out = dict(model=model, priced=True, requests=e["requests"], windows=e["windows"], targets=e["targets"], chars=chars, tokens=e["tokens"])
+    for label in ("low", "high"):
+        t = e["tokens"][label]
+        std = (t["input_tokens"] * p["inp"] + t["output_tokens"] * p["out"]) / 1e6
+        out[label] = dict(standard=round(std, 2), batch=round(std / 2, 2))
+    return out
 
 
 def estimate(windows, chars, targets, per_request=WINDOWS_PER_REQUEST):

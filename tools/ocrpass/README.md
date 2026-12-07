@@ -81,3 +81,31 @@ python3 -m unittest discover -s tools/ocrpass/tests -p "test_*.py"          # 21
 python3 tools/ocrpass/tests/verify_apply.py ROOT EDITS.jsonl                 # independent check of an apply run
 python3 tools/ocrpass/tests/smoke_review_page.py edits/review.html            # headless Chromium over file://
 ```
+
+## Running Pass B from GitHub Actions (manual, no commits)
+
+`.github/workflows/ocr-passb-batch.yml` is `workflow_dispatch` only (no push, PR or schedule trigger), owner-only, with
+`permissions: contents: read`, actions pinned by SHA, one run at a time, and no step that commits, pushes or opens anything.
+The key is read only from the repository Actions secret `GEMINI_API_KEY`, and only the three steps that talk to Google
+(submit, wait, fetch) get it in their environment.
+
+Inputs: `volume` (default 1865), `model` (default `gemini-2.5-flash-lite`), `scenario` (default `core`), **`dry_run` (default true)**,
+`max_requests` (hard cap, default 30, absolute ceiling 100), `windows_per_request` (40), `batch_job` (resume), `poll_minutes` (330).
+
+* **Dry run (default):** scans the volume, exports the requests, checks their shape and the cap, prints the cost estimate in the
+  run summary. No key is used and nothing is sent.
+* **Live run (`dry_run` off):** checks the secret exists, submits ONE batch job, polls until it finishes (up to `poll_minutes`),
+  downloads the results, runs `passb-import` through the validator, and uploads `passb-out/` (requests, manifest, estimate, job.json,
+  results, candidates, `passB-rows.jsonl` with `pending`/`blocked` rows) as an artifact, kept 30 days.
+* **Job slower than the poll window:** the run ends green with a warning and the job name. Re-run with `dry_run` off and
+  `batch_job=batches/...` (same volume/model/scenario): it only collects and imports and never submits again.
+
+```
+gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=true     # estimate only
+gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=false    # the real 1865 test
+gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=false -f batch_job=batches/abc123   # collect
+```
+
+`tools/ocrpass/gemini_batch.py` is the stdlib-only client (`check`, `submit`, `wait`, `fetch`); `tests/fake_gemini.py` is a local stand-in for
+the API (wire format recorded from the official google-genai SDK) used by `tests/test_gemini_batch.py` and by
+`tests/simulate_workflow.py`, which runs the workflow's real `run:` blocks end to end without a key.

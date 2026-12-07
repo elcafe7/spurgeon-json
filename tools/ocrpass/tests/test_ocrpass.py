@@ -145,7 +145,7 @@ class Batch(unittest.TestCase):
         line = json.loads((self.d / "out/requests.jsonl").read_text().splitlines()[0])
         self.assertEqual(set(line), {"key", "request"})
         self.assertIn("[[T1:righteou~ness]]", line["request"]["contents"][0]["parts"][0]["text"])
-        self.assertEqual(line["request"]["generation_config"]["response_mime_type"], "application/json")
+        self.assertEqual(line["request"]["generationConfig"]["responseMimeType"], "application/json")
         self.assertEqual(man["targets"], 1)
 
     def test_import_maps_by_id_and_validates(self):
