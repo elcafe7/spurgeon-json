@@ -29,6 +29,10 @@ on:
         description: Hard cap on batch requests (about 40 windows each). The run stops before sending if the export is larger. Over 100 also needs confirm_full_run (ceiling 600).
         type: string
         default: '30'
+      only_ids:
+        description: "Optional re-run of only some targets: repo path of a text file of candidate ids, e.g. edits/st/passB-missing.txt (volumes must cover them)."
+        type: string
+        default: ''
       confirm_full_run:
         description: Required for a run of more than 100 requests (for example volumes=all). Raises the ceiling from 100 to 600. Still exactly one paid submit.
         type: boolean
@@ -75,6 +79,7 @@ jobs:
     env:
       VOLUMES: ${{ inputs.volumes }}
       CONFIRM_FULL_RUN: ${{ inputs.confirm_full_run }}
+      ONLY_IDS: ${{ inputs.only_ids }}
       MODEL: ${{ inputs.model }}
       SCENARIO: ${{ inputs.scenario }}
       DRY_RUN: ${{ inputs.dry_run }}
@@ -120,6 +125,8 @@ jobs:
           [[ "$SCOPE" =~ ^(all-st|st:[0-9]{4}(,[0-9]{4}){0,29})$ && "$LABEL" =~ ^[0-9a-z_]{1,40}$ ]] || { echo "::error::bad scope"; exit 1; }
           echo "SCOPE=$SCOPE" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
+          [[ -z "$ONLY_IDS" || "$ONLY_IDS" =~ ^edits/st/[A-Za-z0-9._-]{1,60}\.txt$ ]] || { echo "::error::only_ids must be a file like edits/st/passB-missing.txt"; exit 1; }
+          [[ -z "$ONLY_IDS" || -f "$ONLY_IDS" ]] || { echo "::error::only_ids file not found: $ONLY_IDS"; exit 1; }
           [[ "$CONFIRM_FULL_RUN" =~ ^(true|false)$ ]] || { echo "::error::bad confirm_full_run"; exit 1; }
           [[ "$MODEL" =~ ^gemini-[a-z0-9][a-z0-9.-]{1,50}$ ]] || { echo "::error::odd model name"; exit 1; }
           [[ "$SCENARIO" =~ ^(core|core\+marks|everything)$ ]] || { echo "::error::bad scenario"; exit 1; }
@@ -143,8 +150,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" --cands "$OUT/candidates.jsonl" scan --scope "$SCOPE"
+          only=()
+          if [[ -n "$ONLY_IDS" ]]; then only=(--only-ids "$ONLY_IDS"); fi
           python3 tools/ocrpass/ocrpass.py --cands "$OUT/candidates.jsonl" passb-export \
-            --scenario "$SCENARIO" --out-dir "$OUT" --per-request "$PER_REQUEST" --model "$MODEL"
+            --scenario "$SCENARIO" --out-dir "$OUT" --per-request "$PER_REQUEST" --model "$MODEL" "${only[@]}"
           python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" validate
 
       - name: Check request shape and the request cap (offline)

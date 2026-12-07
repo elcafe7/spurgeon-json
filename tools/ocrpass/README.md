@@ -95,7 +95,7 @@ get it in their environment. Because of the branch policy, dispatch this workflo
 Inputs: `volumes` (default `1865`; one year, a comma list such as `1865,1866,1867`, or `all`), `model` (default `gemini-2.5-flash-lite`),
 `scenario` (default `core`), **`dry_run` (default true)**, `max_requests` (hard cap, default 30, ceiling 100),
 **`confirm_full_run`** (default false; needed for more than 100 requests, raises the ceiling to 600), `windows_per_request` (40),
-`batch_job` (resume), `poll_minutes` (330). The whole magazine (`volumes=all`) is about 576 requests.
+`batch_job` (resume), `poll_minutes` (330), `only_ids` (optional: a repo file like `edits/st/passB-missing.txt` listing candidate ids; only those targets are exported, so a re-run of just the unanswered targets is a few requests; `volumes` must cover them). The whole magazine (`volumes=all`) is about 576 requests.
 
 * **Dry run (default):** scans the volume, exports the requests, checks their shape and the cap, prints the cost estimate in the
   run summary. No key is used and nothing is sent.

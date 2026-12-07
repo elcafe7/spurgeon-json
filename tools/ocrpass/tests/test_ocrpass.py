@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import apply as apply_mod  # noqa: E402
 import batch  # noqa: E402
 import render  # noqa: E402
+import sidecar  # noqa: E402
 import validate  # noqa: E402
 from common import BASE_COMMIT, dump_volume  # noqa: E402
 
@@ -236,6 +237,19 @@ class Batch(unittest.TestCase):
         g = json.loads((self.d / "out3/requests.jsonl").read_text())["request"]["generationConfig"]
         self.assertEqual(g["maxOutputTokens"], batch.MAX_OUTPUT_TOKENS)
         self.assertEqual(set(g["responseSchema"]["items"]["properties"]), {"n", "replacement"})
+
+    def test_only_ids_filters_the_export_cli(self):
+        cp = self.d / "c.jsonl"; sidecar.write_rows(cp, [self.cand])
+        ids = self.d / "ids.txt"; ids.write_text(self.cand["id"] + "\nC-elsewhere-1\n")
+        out = self.d / "o"
+        r = subprocess.run([sys.executable, str(Path(batch.__file__).parent / "ocrpass.py"), "--root", str(self.d), "--cands", str(cp), "passb-export",
+                            "--out-dir", str(out), "--only-ids", str(ids)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("1 of 2 ids", r.stdout)
+        ids.write_text("C-elsewhere-1\n")
+        r = subprocess.run([sys.executable, str(Path(batch.__file__).parent / "ocrpass.py"), "--root", str(self.d), "--cands", str(cp), "passb-export",
+                            "--out-dir", str(out), "--only-ids", str(ids)], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
 
     def test_derive_category(self):
         self.assertEqual(batch.derive_category("engaged•in", "engaged in"), "spacing")

@@ -226,6 +226,14 @@ def cmd_passb_export(a):
     root, _, cp = paths(a)
     cands = sidecar.read_rows(cp)
     classes = passa.SCENARIOS[a.scenario]
+    if a.only_ids:
+        # re-run only these candidate ids (e.g. targets a previous run left unanswered); ids from other volumes are ignored
+        wanted = {l.strip() for l in Path(a.only_ids).read_text(encoding="utf-8").splitlines() if l.strip()}
+        have = {c["id"] for c in cands}
+        cands = [c for c in cands if c["id"] in wanted]
+        if not cands:
+            raise SystemExit(f"--only-ids: none of the {len(wanted)} ids is a candidate in this scope")
+        print(f"--only-ids: {len(cands)} of {len(wanted)} ids are in this scope ({len(wanted - have)} belong elsewhere)")
     man = batch.export_requests(cands, a.out_dir, root, classes, a.per_request, a.model)
     print(f"{man['windows']} windows, {man['targets']} targets, {len(man['requests'])} requests -> {a.out_dir}/requests.jsonl")
     est = batch.estimate_for_manifest(man, a.model)
@@ -278,7 +286,7 @@ def main(argv=None):
     s = sp.add_parser("import-decisions"); s.add_argument("file"); s.set_defaults(fn=cmd_import_decisions)
     s = sp.add_parser("review-html"); s.add_argument("--out"); s.set_defaults(fn=cmd_review_html)
     s = sp.add_parser("apply"); s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_apply)
-    s = sp.add_parser("passb-export"); s.add_argument("--out-dir", default="passb-batch")
+    s = sp.add_parser("passb-export"); s.add_argument("--only-ids", help="text file of candidate ids; export only those"); s.add_argument("--out-dir", default="passb-batch")
     s.add_argument("--scenario", default="core", choices=list(passa.SCENARIOS)); s.add_argument("--per-request", type=int, default=batch.WINDOWS_PER_REQUEST)
     s.add_argument("--model", default="gemini-4-hydrogen"); s.set_defaults(fn=cmd_passb_export)
     s = sp.add_parser("passb-import"); s.add_argument("results"); s.add_argument("--manifest", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_passb_import)
