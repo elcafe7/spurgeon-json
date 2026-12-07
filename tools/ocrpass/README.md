@@ -84,10 +84,13 @@ python3 tools/ocrpass/tests/smoke_review_page.py edits/review.html            # 
 
 ## Running Pass B from GitHub Actions (manual, no commits)
 
-`.github/workflows/ocr-passb-batch.yml` is `workflow_dispatch` only (no push, PR or schedule trigger), owner-only, with
-`permissions: contents: read`, actions pinned by SHA, one run at a time, and no step that commits, pushes or opens anything.
-The key is read only from the repository Actions secret `GEMINI_API_KEY`, and only the three steps that talk to Google
-(submit, wait, fetch) get it in their environment.
+`.github/workflows/ocr-passb-batch.yml` is `workflow_dispatch` only (no push, PR or schedule trigger), owner-only
+(`github.event.sender.login` and `github.triggering_actor` must both be the repository owner, so a collaborator
+re-run cannot start a second paid job), with `permissions: contents: read`, actions pinned by SHA, one run at a time,
+and no step that commits, pushes or opens anything. The job uses the `gemini-batch` environment (deployment branch
+policy: `main` only). The key is read only from `secrets.GEMINI_API_KEY` (add it as an *environment* secret on
+`gemini-batch`; do not put it in the repo secrets), and only the three steps that talk to Google (submit, wait, fetch)
+get it in their environment. Because of the branch policy, dispatch this workflow from `main`.
 
 Inputs: `volume` (default 1865), `model` (default `gemini-2.5-flash-lite`), `scenario` (default `core`), **`dry_run` (default true)**,
 `max_requests` (hard cap, default 30, absolute ceiling 100), `windows_per_request` (40), `batch_job` (resume), `poll_minutes` (330).
@@ -96,7 +99,7 @@ Inputs: `volume` (default 1865), `model` (default `gemini-2.5-flash-lite`), `sce
   run summary. No key is used and nothing is sent.
 * **Live run (`dry_run` off):** checks the secret exists, submits ONE batch job, polls until it finishes (up to `poll_minutes`),
   downloads the results, runs `passb-import` through the validator, and uploads `passb-out/` (requests, manifest, estimate, job.json,
-  results, candidates, `passB-rows.jsonl` with `pending`/`blocked` rows) as an artifact, kept 30 days.
+  results, candidates, `passB-rows.jsonl` with `pending`/`blocked` rows) as an artifact named `ocr-passb-<run_id>`, kept 30 days.
 * **Job slower than the poll window:** the run ends green with a warning and the job name. Re-run with `dry_run` off and
   `batch_job=batches/...` (same volume/model/scenario): it only collects and imports and never submits again.
 

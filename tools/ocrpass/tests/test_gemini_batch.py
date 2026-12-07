@@ -162,6 +162,31 @@ class Flow(unittest.TestCase):
         self.assertEqual(gb.responses_file({"metadata": {"output": {"responsesFile": "files/a"}}}), "files/a")
         self.assertEqual(gb.responses_file({"response": {"responsesFile": "files/b"}}), "files/b")
 
+    def test_unknown_or_injected_state_becomes_unknown(self):
+        self.assertEqual(gb.allowlisted_state("SUCCEEDED"), "SUCCEEDED")
+        self.assertEqual(gb.allowlisted_state("succeeded"), "UNKNOWN")
+        self.assertEqual(gb.normalise_state({"state": "JOB_STATE_HACKED"}), "UNKNOWN")
+        self.assertEqual(gb.normalise_state({"metadata": {"state": "BATCH_STATE_SUCCEEDED\nfoo=bar"}}), "UNKNOWN")
+        self.assertEqual(gb.normalise_state({"state": ""}), "UNKNOWN")
+
+    def test_emit_allowlists_state_and_job(self):
+        d = Path(tempfile.mkdtemp())
+        out = d / "gh_output"
+        out.touch()
+        os.environ["GITHUB_OUTPUT"] = str(out)
+        try:
+            gb._emit("state", "SUCCEEDED")
+            gb._emit("job", "batches/job1")
+            self.assertEqual(out.read_text().splitlines(), ["state=SUCCEEDED", "job=batches/job1"])
+            out.write_text("")
+            for bad in (("state", "SUCCEEDED\nfoo=bar"), ("state", "HACKED"), ("job", "batches/job1\nfoo=bar"),
+                        ("job", "files/out1"), ("other", "SUCCEEDED"), ("state", "PENDING ")):
+                with self.assertRaises(gb.BatchError):
+                    gb._emit(*bad)
+            self.assertEqual(out.read_text(), "")
+        finally:
+            os.environ.pop("GITHUB_OUTPUT", None)
+
 
 if __name__ == "__main__":
     unittest.main()
