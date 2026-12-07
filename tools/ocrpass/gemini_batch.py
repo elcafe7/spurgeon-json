@@ -228,10 +228,20 @@ def create(model, file_name, display_name):
     return name, op
 
 
+ALLOWED_STATES = frozenset({"PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED", "UNKNOWN"})
+
+
+def allowlisted_state(s):
+    """Return s if it is a known batch state, otherwise UNKNOWN. Never pass an unlisted string on."""
+    return s if s in ALLOWED_STATES else "UNKNOWN"
+
+
 def normalise_state(op):
-    """Accept the operation form (metadata.state) or the bare resource form (state); BATCH_STATE_/JOB_STATE_ prefixes."""
+    """Accept the operation form (metadata.state) or the bare resource form (state); BATCH_STATE_/JOB_STATE_ prefixes.
+
+    The returned value is always one of ALLOWED_STATES, so it is safe to write to GITHUB_OUTPUT."""
     s = ((op.get("metadata") or {}).get("state")) or op.get("state") or ""
-    return re.sub(r"^(BATCH_STATE_|JOB_STATE_)", "", s) or "UNKNOWN"
+    return allowlisted_state(re.sub(r"^(BATCH_STATE_|JOB_STATE_)", "", s) or "UNKNOWN")
 
 
 def responses_file(op):
@@ -288,7 +298,18 @@ def fetch(job, out_path):
 
 
 # ---- CLI -------------------------------------------------------------------------------------------
+# Only these keys, and only these exact values, may be appended to GITHUB_OUTPUT.
+_OUTPUT_VALUES = {
+    "state": re.compile(r"^(PENDING|RUNNING|SUCCEEDED|FAILED|CANCELLED|EXPIRED|UNKNOWN)$"),
+    "job": re.compile(r"^batches/[A-Za-z0-9_\-]+$"),
+}
+
+
 def _emit(k, v):
+    """Append one allowlisted key=value line to GITHUB_OUTPUT. Rejects newlines and unknown states/names."""
+    pat = _OUTPUT_VALUES.get(k)
+    if pat is None or not isinstance(v, str) or not pat.fullmatch(v):
+        raise BatchError(f"refusing to write {k} to GITHUB_OUTPUT")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as fh:
