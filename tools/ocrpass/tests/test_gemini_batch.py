@@ -68,10 +68,22 @@ class Check(unittest.TestCase):
         probs = gb.check_requests(p, 1)[1]
         self.assertTrue(any("exceeds the cap" in x for x in probs) and any("duplicate key" in x for x in probs))
 
+    def test_large_runs_need_the_explicit_flag(self):
+        d, _, _ = fixture()
+        l = json.loads((d / "out/requests.jsonl").read_text())
+        p = d / "many.jsonl"
+        p.write_text("".join(json.dumps(dict(l, key=f"k{i:04d}")) + "\n" for i in range(150)))
+        self.assertTrue(any("needs confirm_full_run" in x for x in gb.check_requests(p, 600)[1]))
+        self.assertEqual(gb.check_requests(p, 600, allow_large=True)[1], [])
+        self.assertTrue(any("exceeds the cap of 100" in x for x in gb.check_requests(p, 100, allow_large=True)[1]))
+        p.write_text("".join(json.dumps(dict(l, key=f"k{i:04d}")) + "\n" for i in range(601)))
+        self.assertTrue(any("exceeds the cap of 600" in x for x in gb.check_requests(p, 600, allow_large=True)[1]))
+        self.assertNotEqual(gb.main(["check", str(p), "--max-requests", "600"]), 0)
+
     def test_bad_schema_flagged(self):
         d, _, _ = fixture()
         line = json.loads((d / "out/requests.jsonl").read_text())
-        line["request"]["generationConfig"]["responseSchema"]["items"]["properties"]["id"]["type"] = "string"
+        line["request"]["generationConfig"]["responseSchema"]["items"]["properties"]["n"]["type"] = "string"
         p = d / "bad.jsonl"
         p.write_text(json.dumps(line) + "\n")
         self.assertTrue(gb.check_requests(p)[1])

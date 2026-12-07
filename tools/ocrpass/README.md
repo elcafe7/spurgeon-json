@@ -66,8 +66,8 @@ passb-import results.jsonl --manifest passb-batch/manifest.json --out edits/pass
 ```
 
 Each JSONL line is `{"key": "ocrB-00007", "request": {contents, system_instruction, generation_config}}`; one request carries
-~40 windows (about +-250 chars around each target, targets marked `[[T1:...]]`, dictionary candidates as hints). The model must
-answer a JSON list `{id, replacement|null, category, rationale, confidence}`, where `id` is the candidate id. Import maps answers back by `id`,
+~40 windows (about +-250 chars around each target, targets marked `[[#1:...]]`, dictionary candidates as hints). The model must
+answer a JSON list `{n, replacement|null, why, confidence}`, where `n` is the target number. Import maps `n` back to the candidate id through `manifest.json`,
 builds `pass: "B"` rows with `model` and `prompt_version`, and pushes every row through the same validator: valid -> `pending`
 for human review, invalid -> `blocked` with the reasons, `null` -> stays a candidate. Batch pricing is 50% of standard
 (<https://ai.google.dev/gemini-api/docs/batch-api>, prices at <https://ai.google.dev/gemini-api/docs/pricing>). Creation of a batch job is
@@ -92,20 +92,32 @@ policy: `main` only). The key is read only from `secrets.GEMINI_API_KEY` (add it
 `gemini-batch`; do not put it in the repo secrets), and only the three steps that talk to Google (submit, wait, fetch)
 get it in their environment. Because of the branch policy, dispatch this workflow from `main`.
 
-Inputs: `volume` (default 1865), `model` (default `gemini-2.5-flash-lite`), `scenario` (default `core`), **`dry_run` (default true)**,
-`max_requests` (hard cap, default 30, absolute ceiling 100), `windows_per_request` (40), `batch_job` (resume), `poll_minutes` (330).
+Inputs: `volumes` (default `1865`; one year, a comma list such as `1865,1866,1867`, or `all`), `model` (default `gemini-2.5-flash-lite`),
+`scenario` (default `core`), **`dry_run` (default true)**, `max_requests` (hard cap, default 30, ceiling 100),
+**`confirm_full_run`** (default false; needed for more than 100 requests, raises the ceiling to 600), `windows_per_request` (40),
+`batch_job` (resume), `poll_minutes` (330). The whole magazine (`volumes=all`) is about 576 requests.
 
 * **Dry run (default):** scans the volume, exports the requests, checks their shape and the cap, prints the cost estimate in the
   run summary. No key is used and nothing is sent.
 * **Live run (`dry_run` off):** checks the secret exists, submits ONE batch job, polls until it finishes (up to `poll_minutes`),
   downloads the results, runs `passb-import` through the validator, and uploads `passb-out/` (requests, manifest, estimate, job.json,
   results, candidates, `passB-rows.jsonl` with `pending`/`blocked` rows) as an artifact named `ocr-passb-<run_id>`, kept 30 days.
+* **Still exactly one paid submit per run**, whatever the volume list; create is never retried.
+* **How the model is asked (prompt `ocrB-2`):** targets are numbered `#1..#N` inside each request and the model answers by number
+  (`{"n","replacement","why","confidence"}`); the manifest holds the number to candidate-id table, so a long id is never copied
+  by the model. Older id-echoing answers are still accepted: an exact id, or a mangled one (`C-st140-785`, wrong year) is
+  repaired by its record+offset tail, only inside the same request and only when unique. Conflicting answers for one target
+  are dropped. The category is derived by us from what changed, not taken from the model. The prompt says: decide by sentence
+  meaning, answer null when unsure, keep period/Baptist/theological vocabulary (communion is not communism), never modernise.
+* **Pass A guesses the validator rejects** (e.g. `g~al`->`gear` would change a real letter) are not written as edits; `scan` sends them
+  to Pass B as candidates with no hint (`demoted-*` rule ids).
 * **Job slower than the poll window:** the run ends green with a warning and the job name. Re-run with `dry_run` off and
   `batch_job=batches/...` (same volume/model/scenario): it only collects and imports and never submits again.
 
 ```
 gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=true     # estimate only
 gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=false    # the real 1865 test
+gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=false -f volumes=all -f confirm_full_run=true -f max_requests=600
 gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=false -f batch_job=batches/abc123   # collect
 ```
 

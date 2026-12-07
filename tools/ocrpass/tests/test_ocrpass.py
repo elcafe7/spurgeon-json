@@ -23,6 +23,17 @@ def row(**kw):
 
 
 class Validator(unittest.TestCase):
+    def test_underscore_and_dot_between_words(self):
+        ok = lambda **kw: validate.check_row(row(**kw))
+        self.assertEqual(ok(original="_a~tonished", replacement="astonished", category="misread_letter",
+                            context_before="was ", context_after=" at"), [])
+        self.assertEqual(ok(original="engaged•in", replacement="engaged in", category="spacing"), [])
+        self.assertEqual(ok(original="engaged·in", replacement="engaged in", category="spacing"), [])
+        self.assertTrue(ok(original="engaged•in", replacement="engagedin", category="spacing"))
+        self.assertTrue(ok(original="engaged•in", replacement="engaged on", category="spacing"))
+        self.assertTrue(ok(original="str_ength", replacement="stre_ngth", category="misread_letter"))
+        self.assertTrue(ok(original="tbe", replacement="the_", category="misread_letter"))
+
     def ok(self, **kw):
         return validate.check_row(row(**kw))
 
@@ -137,36 +148,100 @@ class Batch(unittest.TestCase):
         man = batch.export_requests([self.cand], self.d / "out", self.d)
         key = man["requests"][0]["key"]
         res = self.d / "results.jsonl"
-        res.write_text(json.dumps({"key": key, "response": {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]}}) + "\n")
+        res.write_text(json.dumps({"key": key, "response": {"candidates": [{"content": {"parts": [{"text": answer if isinstance(answer, str) else json.dumps(answer)}]}}]}}) + "\n")
         return man, res
 
     def test_export_shape(self):
         man = batch.export_requests([self.cand], self.d / "out", self.d)
         line = json.loads((self.d / "out/requests.jsonl").read_text().splitlines()[0])
         self.assertEqual(set(line), {"key", "request"})
-        self.assertIn("[[T1:righteou~ness]]", line["request"]["contents"][0]["parts"][0]["text"])
+        text = line["request"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("[[#1:righteou~ness]]", text)
+        self.assertNotIn(self.cand["id"], text)           # the model never sees (or has to copy) a long id
         self.assertEqual(line["request"]["generationConfig"]["responseMimeType"], "application/json")
         self.assertEqual(man["targets"], 1)
+        self.assertEqual(man["requests"][0]["targets"], [self.cand["id"]])
+        sysmsg = line["request"]["systemInstruction"]["parts"][0]["text"]
+        for must in ("null", "NEVER modernise", "communion", "sentence"):
+            self.assertIn(must, sysmsg)
 
-    def test_import_maps_by_id_and_validates(self):
-        man, res = self._results([{"id": self.cand["id"], "replacement": "righteousness", "category": "misread_letter", "rationale": "ok", "confidence": 0.9}])
+    def test_numbers_are_unique_across_windows_of_a_request(self):
+        t = self.d.joinpath("v.json")
+        text = "A" * 300 + " the righteou~ness of God " + "B" * 700 + " and mo~e " + "C" * 300
+        t.write_text(dump_volume({"series": "s", "articles": [{"article_number": 1, "text": text}], "full_text": text}), encoding="utf-8")
+        cs = []
+        for w in ("righteou~ness", "mo~e"):
+            a = text.index(w)
+            c = dict(self.cand, id="C-t-a1-%d" % a, offset=a, length=len(w), original=w, context_before=text[a - 40:a], context_after=text[a + len(w):a + len(w) + 40])
+            cs.append(c)
+        man = batch.export_requests(cs, self.d / "out2", self.d)
+        self.assertEqual(len(man["requests"]), 1)
+        ids = man["requests"][0]["targets"]
+        self.assertEqual(len(ids), 2)
+        body = (self.d / "out2/requests.jsonl").read_text()
+        self.assertIn("[[#1:", body); self.assertIn("[[#2:", body)
+
+    def test_import_maps_by_number_and_validates(self):
+        man, res = self._results([{"n": 1, "replacement": "righteousness", "why": "ok", "confidence": 0.9}])
         rows, rep = batch.import_results(res, [self.cand], man, self.d)
-        self.assertEqual((rep["pending"], rep["blocked"]), (1, 0))
+        self.assertEqual((rep["pending"], rep["blocked"], rep["by_index"]), (1, 0, 1))
         self.assertEqual(rows[0]["status"], "pending")
         self.assertEqual(rows[0]["pass"], "B")
+        self.assertEqual(rows[0]["category"], "misread_letter")      # derived by us, not asked of the model
+
+    def test_import_accepts_old_id_answers_and_repairs_mangled_ids(self):
+        cid = self.cand["id"]                                  # C-t-a1-300+
+        off = cid.rsplit("-", 1)[1]
+        for given, how in ((cid, "exact"), (f"C-t1-{off}", "remapped"), (f"C-x1999-a1-{off}", "remapped")):
+            man, res = self._results([{"id": given, "replacement": "righteousness", "why": "ok", "confidence": 0.9}])
+            rows, rep = batch.import_results(res, [self.cand], man, self.d)
+            self.assertEqual((rep["pending"], rep[how]), (1, 1), (given, rep))
+
+    def test_import_never_guesses_across_requests_or_for_bad_numbers(self):
+        man, res = self._results([{"n": 7, "replacement": "x", "why": "", "confidence": 1}, {"id": "C-unknown", "replacement": "x"},
+                                  {"n": "T1", "replacement": "x"}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual((rows, rep["bad_index"], rep["unknown_id"], rep["missing"]), ([], 1, 2, 1))
+
+    def test_conflicting_answers_for_one_target_are_dropped(self):
+        man, res = self._results([{"n": 1, "replacement": "righteousness"}, {"n": 1, "replacement": "righteousnes"}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual((rows, rep["conflict"], rep["missing"]), ([], 1, 1))
+        man, res = self._results([{"n": 1, "replacement": "righteousness"}, {"n": 1, "replacement": "righteousness"}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual((len(rows), rep["duplicate"]), (1, 1))
 
     def test_import_blocks_unsafe_answers(self):
-        man, res = self._results([{"id": self.cand["id"], "replacement": "wickedness and more", "category": "misread_letter", "rationale": "", "confidence": 0.9},
-                                  {"id": "C-unknown", "replacement": "x", "category": "other", "rationale": "", "confidence": 1}])
+        man, res = self._results([{"n": 1, "replacement": "wickedness and more", "why": "", "confidence": 0.9}])
         rows, rep = batch.import_results(res, [self.cand], man, self.d)
         self.assertEqual(rep["blocked"], 1)
-        self.assertEqual(rep["unknown_id"], 1)
         self.assertEqual(rows[0]["status"], "blocked")
 
     def test_null_answer_stays_candidate(self):
-        man, res = self._results([{"id": self.cand["id"], "replacement": None, "category": "other", "rationale": "", "confidence": 0}])
+        man, res = self._results([{"n": 1, "replacement": None, "why": "", "confidence": 0}])
         rows, rep = batch.import_results(res, [self.cand], man, self.d)
         self.assertEqual((rows, rep["null"]), ([], 1))
+
+    def test_truncated_output_keeps_complete_leading_answers(self):
+        txt = '[{"n": 1, "replacement": "the"}, {"n": 2, "replacement": null}, {"n": 3, "replacement": "wh'
+        ans, cut = batch.parse_answers(txt)
+        self.assertEqual((cut, [a["n"] for a in ans]), (True, [1, 2]))
+        self.assertEqual(batch.parse_answers('[{"n": 1, "replacement": "The", "why": "The word fits. The wor')[0], None)
+        self.assertEqual(batch.parse_answers('[{"n": 1, "replacement": "a"}]'), ([{"n": 1, "replacement": "a"}], False))
+        man, res = self._results(txt.replace('"n": 3, "replacement": "wh', '"n": 1, "replacement": "righteousness'))
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+
+    def test_request_is_bounded(self):
+        man = batch.export_requests([self.cand], self.d / "out3", self.d)
+        g = json.loads((self.d / "out3/requests.jsonl").read_text())["request"]["generationConfig"]
+        self.assertEqual(g["maxOutputTokens"], batch.MAX_OUTPUT_TOKENS)
+        self.assertEqual(set(g["responseSchema"]["items"]["properties"]), {"n", "replacement"})
+
+    def test_derive_category(self):
+        self.assertEqual(batch.derive_category("engaged•in", "engaged in"), "spacing")
+        self.assertEqual(batch.derive_category("_a~tonished", "astonished"), "misread_letter")
+        self.assertEqual(batch.derive_category("the~", "the"), "stray_symbol")
+        self.assertEqual(batch.derive_category("tbe", "the"), "misread_letter")
 
     def test_estimate_batch_is_half(self):
         e = batch.estimate(1000, 500000, 3000)

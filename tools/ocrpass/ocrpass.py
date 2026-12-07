@@ -61,10 +61,28 @@ def cmd_scan(a):
     an = passa.analyse_files(scope_files(a.scope, root), load_vocab(), root)
     edits, cands = passa.rows_from(an, root)
     bad = validate.validate_rows(edits, root, pinned=True)
-    if bad:
-        for k, v in list(bad.items())[:10]:
+    # A Pass A guess the validator rejects on judgement grounds (it would change a real letter, or is too far from the
+    # damaged text) is not written as an edit: it goes to Pass B as an ordinary candidate, where the sentence decides.
+    # Anything else (span/context/pin mismatch, overlaps, ...) is a real defect and still aborts the scan.
+    judgement = ("changed region", "edit distance")
+    hard = {k: v for k, v in bad.items() if not all(str(x).startswith(judgement) for x in v)}
+    if hard:
+        for k, v in list(hard.items())[:10]:
             print("INVALID", k, v, file=sys.stderr)
-        raise SystemExit(f"{len(bad)} generated rows failed the validator; nothing written")
+        raise SystemExit(f"{len(hard)} generated rows failed the validator; nothing written")
+    demoted = 0
+    if bad:
+        keep = []
+        for e in edits:
+            if e["id"] in bad:
+                cands.append(dict(e, id="C" + e["id"][1:], status="candidate", replacement=None, category="other",
+                                  rule_id="demoted-" + e["rule_id"], rationale="Pass A guess failed the validator: " + "; ".join(bad[e["id"]])[:200],
+                                  confidence=None, cls="ambiguous", candidates=[]))
+                demoted += 1
+            else:
+                keep.append(e)
+        edits = keep
+        print(f"{demoted} Pass A guesses failed the validator and were sent to Pass B as candidates", file=sys.stderr)
     ep.parent.mkdir(parents=True, exist_ok=True)
     sidecar.write_rows(ep, edits)
     sidecar.write_rows(cp, cands)
