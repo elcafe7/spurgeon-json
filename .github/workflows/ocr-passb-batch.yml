@@ -5,8 +5,8 @@ name: OCR Pass B (Gemini batch)
 on:
   workflow_dispatch:
     inputs:
-      volume:
-        description: Sword and the Trowel volume year (four digits)
+      volumes:
+        description: "Sword and the Trowel volumes: one year (1865), a comma list (1865,1866,1867) or all. All volumes together are about 576 requests: see confirm_full_run."
         type: string
         default: '1865'
       model:
@@ -26,9 +26,13 @@ on:
         type: boolean
         default: true
       max_requests:
-        description: Hard cap on batch requests (about 40 windows each). The run stops before sending if the export is larger.
+        description: Hard cap on batch requests (about 40 windows each). The run stops before sending if the export is larger. Over 100 also needs confirm_full_run (ceiling 600).
         type: string
         default: '30'
+      confirm_full_run:
+        description: Required for a run of more than 100 requests (for example volumes=all). Raises the ceiling from 100 to 600. Still exactly one paid submit.
+        type: boolean
+        default: false
       windows_per_request:
         description: Windows per request
         type: string
@@ -69,7 +73,8 @@ jobs:
     permissions:
       contents: read
     env:
-      VOLUME: ${{ inputs.volume }}
+      VOLUMES: ${{ inputs.volumes }}
+      CONFIRM_FULL_RUN: ${{ inputs.confirm_full_run }}
       MODEL: ${{ inputs.model }}
       SCENARIO: ${{ inputs.scenario }}
       DRY_RUN: ${{ inputs.dry_run }}
@@ -99,12 +104,30 @@ jobs:
               echo "::error::$1 must be a whole number from $3 to $4"; exit 1
             fi
           }
-          [[ "$VOLUME" =~ ^[0-9]{4}$ ]] || { echo "::error::volume must be four digits"; exit 1; }
-          [[ -f "sword-and-the-trowel/sword-and-the-trowel-$VOLUME.json" ]] || { echo "::error::no such volume: $VOLUME"; exit 1; }
+          [[ "$VOLUMES" =~ ^(all|[0-9]{4}(,[0-9]{4}){0,29})$ ]] || { echo "::error::volumes must be all, one year, or a comma list of years"; exit 1; }
+          if [[ "$VOLUMES" == "all" ]]; then
+            SCOPE="all-st"; LABEL="all"
+          else
+            IFS=',' read -r -a years <<< "$VOLUMES"
+            declare -A seen=()
+            for y in "${years[@]}"; do
+              [[ -f "sword-and-the-trowel/sword-and-the-trowel-$y.json" ]] || { echo "::error::no such volume: $y"; exit 1; }
+              [[ -z "${seen[$y]:-}" ]] || { echo "::error::volume listed twice: $y"; exit 1; }
+              seen[$y]=1
+            done
+            SCOPE="st:$VOLUMES"; LABEL="${VOLUMES//,/_}"; LABEL="${LABEL:0:40}"
+          fi
+          [[ "$SCOPE" =~ ^(all-st|st:[0-9]{4}(,[0-9]{4}){0,29})$ && "$LABEL" =~ ^[0-9a-z_]{1,40}$ ]] || { echo "::error::bad scope"; exit 1; }
+          echo "SCOPE=$SCOPE" >> "$GITHUB_ENV"
+          echo "LABEL=$LABEL" >> "$GITHUB_ENV"
+          [[ "$CONFIRM_FULL_RUN" =~ ^(true|false)$ ]] || { echo "::error::bad confirm_full_run"; exit 1; }
           [[ "$MODEL" =~ ^gemini-[a-z0-9][a-z0-9.-]{1,50}$ ]] || { echo "::error::odd model name"; exit 1; }
           [[ "$SCENARIO" =~ ^(core|core\+marks|everything)$ ]] || { echo "::error::bad scenario"; exit 1; }
           [[ "$DRY_RUN" =~ ^(true|false)$ ]] || { echo "::error::bad dry_run"; exit 1; }
-          num max_requests "$MAX_REQUESTS" 1 100
+          num max_requests "$MAX_REQUESTS" 1 600
+          if [[ "$CONFIRM_FULL_RUN" != "true" ]] && (( 10#$MAX_REQUESTS > 100 )); then
+            echo "::error::max_requests above 100 needs confirm_full_run"; exit 1
+          fi
           num windows_per_request "$PER_REQUEST" 1 100
           num poll_minutes "$POLL_MINUTES" 1 340
           [[ -z "$BATCH_JOB" || "$BATCH_JOB" =~ ^batches/[A-Za-z0-9_-]{1,64}$ ]] || { echo "::error::batch_job must look like batches/abc123"; exit 1; }
@@ -119,7 +142,7 @@ jobs:
       - name: Scan volume and export Pass B requests (offline, no key)
         run: |
           set -euo pipefail
-          python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" --cands "$OUT/candidates.jsonl" scan --scope "st:$VOLUME"
+          python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" --cands "$OUT/candidates.jsonl" scan --scope "$SCOPE"
           python3 tools/ocrpass/ocrpass.py --cands "$OUT/candidates.jsonl" passb-export \
             --scenario "$SCENARIO" --out-dir "$OUT" --per-request "$PER_REQUEST" --model "$MODEL"
           python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" validate
@@ -127,7 +150,9 @@ jobs:
       - name: Check request shape and the request cap (offline)
         run: |
           set -euo pipefail
-          python3 tools/ocrpass/gemini_batch.py check "$OUT/requests.jsonl" --max-requests "$MAX_REQUESTS"
+          large=()
+          if [[ "$CONFIRM_FULL_RUN" == "true" ]]; then large=(--allow-large); fi
+          python3 tools/ocrpass/gemini_batch.py check "$OUT/requests.jsonl" --max-requests "$MAX_REQUESTS" "${large[@]}"
           python3 tools/ocrpass/ci_summary.py export "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Submit the batch job (the only step that creates anything at Google)
@@ -137,8 +162,10 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
+          large=()
+          if [[ "$CONFIRM_FULL_RUN" == "true" ]]; then large=(--allow-large); fi
           python3 tools/ocrpass/gemini_batch.py submit "$OUT/requests.jsonl" --model "$MODEL" \
-            --display-name "ocrpass-$VOLUME-$GITHUB_RUN_ID" --max-requests "$MAX_REQUESTS" --out "$OUT/job.json"
+            --display-name "ocrpass-$LABEL-$GITHUB_RUN_ID" --max-requests "$MAX_REQUESTS" "${large[@]}" --out "$OUT/job.json"
           python3 tools/ocrpass/ci_summary.py job "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Wait for the job

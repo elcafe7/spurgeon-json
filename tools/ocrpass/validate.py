@@ -24,7 +24,9 @@ DELETE_OK = {"stray_symbol", "running_header", "page_number", "footnote_debris"}
 DIST_CAP = {"hyphenation": 6, "spacing": 5, "misread_letter": 4, "stray_symbol": 2}
 REQUIRED = ["id", "pass", "status", "file", "record", "field", "offset", "length", "original", "replacement",
             "category", "rule_id", "rationale", "confidence", "context_before", "context_after", "base_commit", "blob"]
-SUSPECT = set(DIRTY) | set("0123456789")
+SUSPECT = set(DIRTY) | set("0123456789") | {"_"}      # "_" is damage in this corpus (str_ength, tend_enc.l)
+BAD_IN_REPLACEMENT = set(DIRTY) | {"_"}
+DOT_BETWEEN_WORDS = re.compile(r"^([A-Za-z']+)[•·∙]([A-Za-z']+)$")
 TITLE_CONF = set("IJlfi1:;|!'\\")
 MODERN = {"shew": "show", "shewed": "showed", "shewn": "shown", "to-day": "today", "to-morrow": "tomorrow",
           "honour": "honor", "labour": "labor", "colour": "color", "favour": "favor", "thy": "your", "thee": "you"}
@@ -137,7 +139,7 @@ def check_row(row, text=None):
         bad.append(f"Pass A may not produce category {cat}")
     if r == "" and cat not in DELETE_OK:
         bad.append("empty replacement not allowed for this category")
-    if any(c in DIRTY for c in r):
+    if any(c in BAD_IN_REPLACEMENT for c in r):
         bad.append("replacement contains an OCR-damage symbol")
     d = lev(o, r)
     if d > DIST_CAP.get(cat, 6):
@@ -153,8 +155,13 @@ def check_row(row, text=None):
             bad.append("hyphenation must be exactly left-fragment + right-fragment")
     elif cat == "spacing":
         m = re.match(r"^([A-Za-z][A-Za-z']*)-[·•∙]?(\s+)([A-Za-z][A-Za-z']*)$", o)
-        if not m or r != f"{m.group(1)}-{m.group(3)}":
-            bad.append("spacing may only drop the space after a kept hyphen")
+        d = DOT_BETWEEN_WORDS.match(o)
+        if m and r == f"{m.group(1)}-{m.group(3)}":
+            pass                                     # drop the space after a kept hyphen
+        elif d and r == f"{d.group(1)} {d.group(2)}":
+            pass                                     # a middle dot / bullet between two words becomes one space
+        else:
+            bad.append("spacing may only drop the space after a kept hyphen, or turn a dot between two words into a space")
     elif cat in ("misread_letter", "stray_symbol"):
         ops = changed_regions(o, r)
         title = row["rule_id"].startswith("title-")

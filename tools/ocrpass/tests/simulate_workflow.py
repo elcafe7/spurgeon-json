@@ -25,7 +25,7 @@ PY312 = os.environ.get("PY312", str(Path.home() / ".local/share/uv/python/cpytho
 
 
 def run_workflow(fake, **inp):
-    inputs = dict(volume="1865", model="gemini-2.5-flash-lite", scenario="core", dry_run="true", max_requests="30",
+    inputs = dict(volumes="1865", confirm_full_run="false", model="gemini-2.5-flash-lite", scenario="core", dry_run="true", max_requests="30",
                   windows_per_request="40", batch_job="", poll_minutes="5", have_key=True)
     inputs.update(inp)
     tmp = Path(tempfile.mkdtemp())
@@ -33,13 +33,13 @@ def run_workflow(fake, **inp):
     py = PY312 if Path(PY312).exists() else sys.executable
     (tmp / "bin/python3").symlink_to(py)
     out_dir = tmp / "passb-out"
-    summary, gh_out = tmp / "summary.md", tmp / "gh_output"
-    summary.touch(); gh_out.touch()
-    base = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(gh_out),
+    summary, gh_out, gh_env = tmp / "summary.md", tmp / "gh_output", tmp / "gh_env"
+    summary.touch(); gh_out.touch(); gh_env.touch()
+    base = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(gh_out), GITHUB_ENV=str(gh_env),
                 GITHUB_RUN_ID="4242", OUT=str(out_dir), GEMINI_API_BASE=f"http://127.0.0.1:{fake.port}", PYTHONDONTWRITEBYTECODE="1")
     for k in ("GEMINI_API_KEY",):
         base.pop(k, None)
-    base.update(VOLUME=inputs["volume"], MODEL=inputs["model"], SCENARIO=inputs["scenario"], DRY_RUN=inputs["dry_run"],
+    base.update(VOLUMES=inputs["volumes"], CONFIRM_FULL_RUN=inputs["confirm_full_run"], MODEL=inputs["model"], SCENARIO=inputs["scenario"], DRY_RUN=inputs["dry_run"],
                 MAX_REQUESTS=inputs["max_requests"], PER_REQUEST=inputs["windows_per_request"], BATCH_JOB=inputs["batch_job"],
                 POLL_MINUTES=inputs["poll_minutes"])
     outputs = {}
@@ -60,6 +60,9 @@ def run_workflow(fake, **inp):
         for line in gh_out.read_text().splitlines():
             k, _, v = line.partition("=")
             outputs[f"{name_ids.get(name, name)}.{k}"] = v
+        for line in gh_env.read_text().splitlines():      # what the runner does with $GITHUB_ENV between steps
+            k, _, v = line.partition("=")
+            base[k] = v
         return p
 
     name_ids = {n: s.get("id") for n, s in STEPS.items() if s.get("id")}
@@ -101,11 +104,17 @@ def main():
         assert "estimated cost" in r["summary"] and (r["out"] / "requests.jsonl").exists() and not (r["out"] / "job.json").exists()
         results["dry_run"] = "ok: %s" % r["summary"].splitlines()[1]
         # 2. bad inputs are refused before anything runs
-        for bad in (dict(volume="1865; rm -rf /"), dict(model="gemini x"), dict(max_requests="0"), dict(max_requests="500"), dict(batch_job="batches/../x"),
+        for bad in (dict(volumes="1865; rm -rf /"), dict(volumes="1865,1865"), dict(volumes="1999"), dict(volumes="1865,"), dict(model="gemini x"), dict(max_requests="0"), dict(max_requests="500"), dict(max_requests="601", confirm_full_run="true"), dict(volumes="all", max_requests="600"), dict(batch_job="batches/../x"),
                     dict(scenario="all")):
             r = run_workflow(fake, **bad)
             assert not r["ok"] and r["failed"] == "Check inputs", (bad, r["log"])
-        results["bad_inputs"] = "refused (6 cases)"
+        results["bad_inputs"] = "refused (11 cases)"
+        # 2b. two volumes in one run, still under the plain cap
+        r = run_workflow(fake, volumes="1865,1866", max_requests="100", have_key=False)
+        assert r["ok"], r["log"]
+        m = json.loads((r["out"] / "manifest.json").read_text())
+        assert {t.split("-")[1] for q in m["requests"] for t in q["targets"]} == {"st1865", "st1866"}
+        results["two_volumes"] = "ok: %d requests" % len(m["requests"])
         # 3. live run without the secret is refused
         r = run_workflow(fake, dry_run="false", have_key=False)
         assert not r["ok"] and r["failed"] == "Check inputs" and not fake.requests
@@ -141,6 +150,13 @@ def main():
         r = run_workflow(fake, dry_run="false")
         assert not r["ok"] and r["failed"] == "Job did not finish cleanly", r["log"][-1]
         results["failed_job"] = "run fails with the job state"
+    if os.environ.get("SIM_FULL"):
+        with Fake(polls_before_done=0) as fake:
+            r = run_workflow(fake, volumes="all", max_requests="600", confirm_full_run="true", have_key=False)
+            assert r["ok"], r["log"]
+            m = json.loads((r["out"] / "manifest.json").read_text())
+            results["full_dry_run"] = "ok: %d requests, %d targets, %d bytes" % (len(m["requests"]), m["targets"], (r["out"] / "requests.jsonl").stat().st_size)
+            assert not fake.requests
     print(json.dumps(results, indent=1))
 
 
