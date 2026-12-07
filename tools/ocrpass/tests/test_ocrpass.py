@@ -300,5 +300,101 @@ class Render(unittest.TestCase):
         self.assertNotIn("\u2028", html)
 
 
+    def test_gemini_source_filter_and_badge(self):
+        d = Path(tempfile.mkdtemp())
+        a = row(id="A-1", original="te~t", replacement="test")
+        b = row(id="B-1", **{"pass": "B"}, original="va1·iable", replacement="variable", rule_id="gemini-batch", model="gemini-2.5-flash-lite")
+        render.render([a, b], [], d / "r.html", title="OCR purge review")
+        html = (d / "r.html").read_text(encoding="utf-8")
+        self.assertIn('id="fSrc"', html)
+        self.assertIn("Gemini Pass B", html)
+        self.assertIn("gemini-2.5-flash-lite", html)
+        self.assertIn("Pass A (deterministic)", html)
+
+
+class Collate(unittest.TestCase):
+    """passb-collate: per-volume sidecars, later runs replace earlier Gemini rows, missing targets are listed."""
+
+    def setUp(self):
+        import collate
+        self.collate = collate
+        self.d = Path(tempfile.mkdtemp())
+        vol = self.d / "sword-and-the-trowel"
+        vol.mkdir()
+        t = "A" * 300 + " the righteou~ness of God " + "B" * 300 + " and mo~e " + "C" * 300
+        (vol / "sword-and-the-trowel-1999.json").write_text(dump_volume({"series": "s", "articles": [{"article_number": 1, "text": t}], "full_text": t}), encoding="utf-8")
+        self.cands = []
+        for w in ("righteou~ness", "mo~e"):
+            a = t.index(w)
+            self.cands.append(dict(id="C-st1999-a1-%d" % a, **{"pass": "A"}, status="candidate", file="sword-and-the-trowel/sword-and-the-trowel-1999.json",
+                                   record="article:1", field="text", offset=a, length=len(w), original=w, replacement=None, category="other",
+                                   rule_id="unresolved-ambiguous", rationale="x", confidence=None, context_before=t[a - 40:a],
+                                   context_after=t[a + len(w):a + len(w) + 40], base_commit=BASE_COMMIT, blob="x", cls="ambiguous", candidates=[]))
+
+    def run_dir(self, name, answers):
+        d = self.d / name
+        sidecar.write_rows(d / "candidates.jsonl", self.cands) if d.mkdir() is None else None
+        man = batch.export_requests(self.cands, d, self.d)
+        sidecar.write_rows(d / "passA-scan.jsonl", [])
+        lines = [json.dumps({"key": man["requests"][0]["key"], "response": {"candidates": [{"content": {"parts": [{"text": json.dumps(answers)}]}}]}})]
+        (d / "results.jsonl").write_text("\n".join(lines) + "\n")
+        return d
+
+    def test_later_run_replaces_and_missing_is_listed(self):
+        r1 = self.run_dir("r1", [{"n": 1, "replacement": "righteousness"}])          # n=2 never answered
+        out = self.d / "out"
+        summary, tot = self.collate.collate([r1], out, self.d)
+        self.assertEqual((summary["1999"]["pending"], summary["1999"]["missing"]), (1, 1))
+        self.assertEqual((out / "passB-missing.txt").read_text().split(), [self.cands[1]["id"]])
+        r2 = self.run_dir("r2", [{"n": 1, "replacement": "righteousnes"}, {"n": 2, "replacement": "more"}])
+        summary, tot = self.collate.collate([r1, r2], out, self.d)
+        rows = sidecar.read_rows(out / "st-1999.jsonl.gz")
+        self.assertEqual(sorted(r["replacement"] for r in rows), ["more", "righteousnes"])      # r2 replaced r1's row
+        self.assertEqual((tot["missing"], (out / "passB-missing.txt").read_text()), (0, ""))
+        # a later run that misses a target never erases an earlier answer
+        r3 = self.run_dir("r3", [{"n": 2, "replacement": "more"}])
+        summary, tot = self.collate.collate([r2, r3], out, self.d)
+        self.assertEqual(tot["missing"], 0)
+        self.assertEqual(len(sidecar.read_rows(out / "st-1999.jsonl.gz")), 2)
+
+    def test_gz_sidecar_is_deterministic_and_site_renders(self):
+        out = self.d / "out"
+        r1 = self.run_dir("r1", [{"n": 1, "replacement": "righteousness"}, {"n": 2, "replacement": "more"}])
+        self.collate.collate([r1], out, self.d)
+        first = (out / "st-1999.jsonl.gz").read_bytes()
+        self.collate.collate([r1], out, self.d)
+        self.assertEqual(first, (out / "st-1999.jsonl.gz").read_bytes())
+        summ = json.loads((out / "passB-summary.json").read_text())
+        render.render_site(sorted(out.glob("st-*.jsonl.gz")), self.d / "site", summ, BASE_COMMIT)
+        idx = (self.d / "site/index.html").read_text()
+        self.assertIn('href="st-1999.html"', idx)
+        page = (self.d / "site/st-1999.html").read_text()
+        self.assertIn("all volumes", page)
+        self.assertEqual(page.count("</script>"), 1)
+
+class SidecarGz(unittest.TestCase):
+    def test_chunked_gzip_read_and_decompressed_cap(self):
+        d = Path(tempfile.mkdtemp())
+        rows = [row(id=f"A-t-a1-{i}", offset=i) for i in range(50)]
+        sidecar.write_rows(d / "s.jsonl.gz", rows)
+        self.assertEqual(len(sidecar.read_rows(d / "s.jsonl.gz")), 50)
+        old_chunk, old_cap = sidecar.GZ_CHUNK, sidecar.GZ_MAX_BYTES
+        try:
+            sidecar.GZ_CHUNK = 64                      # many chunks
+            self.assertEqual(len(sidecar.read_rows(d / "s.jsonl.gz")), 50)
+            sidecar.GZ_MAX_BYTES = 100
+            with self.assertRaises(ValueError):
+                sidecar.read_rows(d / "s.jsonl.gz")
+        finally:
+            sidecar.GZ_CHUNK, sidecar.GZ_MAX_BYTES = old_chunk, old_cap
+
+    def test_review_pages_have_csp(self):
+        d = Path(tempfile.mkdtemp())
+        render.render([row()], [], d / "r.html")
+        html = (d / "r.html").read_text()
+        self.assertIn("Content-Security-Policy", html)
+        self.assertIn("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'", html)
+
+
 if __name__ == "__main__":
     unittest.main()
