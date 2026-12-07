@@ -7,14 +7,15 @@ import json
 from pathlib import Path
 
 KEEP = ["id", "pass", "status", "file", "record", "offset", "length", "original", "replacement", "category",
-        "rule_id", "rationale", "confidence", "context_before", "context_after", "cls", "candidates", "decision_note"]
+        "rule_id", "rationale", "confidence", "context_before", "context_after", "cls", "candidates", "decision_note",
+        "model", "prompt_version"]
 
 
 def _slim(row):
     return {k: row[k] for k in KEEP if k in row and row[k] is not None}
 
 
-def render(edits, cands, out_path, title="OCR purge: Pass A review", base_commit=""):
+def render(edits, cands, out_path, title="OCR purge review", base_commit=""):
     payload = json.dumps({"title": title, "base": base_commit, "edits": [_slim(r) for r in edits],
                           "cands": [_slim(r) for r in cands]}, ensure_ascii=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") \
@@ -49,6 +50,8 @@ main{max-width:980px;margin:0 auto;padding:1rem}
 .acts button.on-a{background:var(--ok);color:#fff;border-color:var(--ok)}.acts button.on-r{background:var(--no);color:#fff;border-color:var(--no)}
 .hint{font:13px system-ui,sans-serif;color:var(--mut);margin:.4rem 0}
 .pill{border:1px solid var(--line);border-radius:999px;padding:0 .5rem;font:12px system-ui,sans-serif}
+.src{font:12px system-ui,sans-serif;border-radius:999px;padding:0 .45rem;border:1px solid var(--line)}
+.src-a{background:#eef3f7;color:#1b5e8c}.src-b{background:#f3efe4;color:#6a4a00}
 @media (max-width:640px){header{position:static}main{padding:.5rem}.bar>*{flex:1 1 140px}}
 </style></head><body>
 <header>
@@ -56,6 +59,7 @@ main{max-width:980px;margin:0 auto;padding:1rem}
 <div class="bar tabs" role="tablist"><button role="tab" id="tabE" aria-selected="true">Edits</button><button role="tab" id="tabC" aria-selected="false">Pass B candidates</button>
 <span class="count" id="cnt" aria-live="polite"></span></div>
 <div class="bar">
+<label>Source <select id="fSrc"><option value="">all</option><option value="A">Pass A (deterministic)</option><option value="B">Gemini Pass B</option></select></label>
 <label>Category <select id="fCat"><option value="">all</option></select></label>
 <label>Rule <select id="fRule"><option value="">all</option></select></label>
 <label>Status <select id="fSt"><option value="">all</option><option>pending</option><option>accepted</option><option>rejected</option></select></label>
@@ -66,7 +70,7 @@ main{max-width:980px;margin:0 auto;padding:1rem}
 <button id="bExp">Export decisions.jsonl</button>
 <label class="pill">Import <input id="fImp" type="file" accept=".jsonl,.json" style="border:0;padding:0;min-height:0;width:7rem"></label>
 </div>
-<div class="hint">Keys: <b>j</b>/<b>k</b> next/previous, <b>a</b> accept, <b>r</b> reject, <b>u</b> undo. Decisions are saved in this browser; Export writes decisions.jsonl for <code>ocrpass.py import-decisions</code>.</div>
+<div class="hint">Pass A is the deterministic OCR purge; <span class="src src-b">Gemini Pass B</span> rows are model proposals (still pending — accept or reject them the same way). Keys: <b>j</b>/<b>k</b> next/previous, <b>a</b> accept, <b>r</b> reject, <b>u</b> undo. Export writes decisions.jsonl for <code>ocrpass.py import-decisions</code>.</div>
 </header>
 <main id="list"></main>
 <nav class="bar" style="justify-content:center;padding:1rem"><button id="prev">Previous</button><span id="pg" class="count"></span><button id="next">Next</button></nav>
@@ -89,14 +93,16 @@ function pieces(parent, txt){ // show newlines as a visible mark
   txt.split("\n").forEach((t, i, a) => { parent.appendChild(document.createTextNode(t)); if (i < a.length - 1) { parent.appendChild(span("nl", "\u21b5")); parent.appendChild(document.createTextNode("\n")); } }); }
 function filtered(){
   const rows = tab === "E" ? D.edits : D.cands;
-  const c = $("fCat").value, ru = $("fRule").value, s = $("fSt").value, mc = parseFloat($("fConf").value) || 0, q = $("fQ").value.toLowerCase();
-  return rows.filter(r => (!c || r.category === c) && (!ru || r.rule_id === ru) && (tab === "C" || !s || st(r) === s) &&
+  const src = $("fSrc").value, c = $("fCat").value, ru = $("fRule").value, s = $("fSt").value, mc = parseFloat($("fConf").value) || 0, q = $("fQ").value.toLowerCase();
+  return rows.filter(r => (!src || (r.pass || "A") === src) && (!c || r.category === c) && (!ru || r.rule_id === ru) && (tab === "C" || !s || st(r) === s) &&
     (tab === "C" || (r.confidence || 0) >= mc) &&
     (!q || (r.id + " " + r.original + " " + (r.replacement || "") + " " + r.context_before + " " + r.context_after).toLowerCase().includes(q)));
 }
 function card(r, i){
   const d = document.createElement("article"); d.className = "card " + (tab === "E" ? st(r) : "") + (i === sel ? " sel" : ""); d.tabIndex = 0; d.dataset.i = i;
   const m = document.createElement("div"); m.className = "meta";
+  const badge = span("src " + ((r.pass || "A") === "B" ? "src-b" : "src-a"), (r.pass || "A") === "B" ? ("Gemini Pass B" + (r.model ? " · " + r.model : "")) : "Pass A");
+  m.appendChild(badge);
   [r.id, r.file.split("/").pop(), r.record + " @" + r.offset, r.category, r.rule_id, tab === "E" ? "conf " + r.confidence : "class " + r.cls].forEach(t => m.appendChild(span("", t)));
   d.appendChild(m);
   const df = document.createElement("div"); df.className = "diff";
@@ -123,7 +129,8 @@ function render(){
   view.slice(page * PAGE, page * PAGE + PAGE).forEach((r, i) => list.appendChild(card(r, i)));
   $("pg").textContent = "page " + (page + 1) + " of " + pages;
   const n = {accepted: 0, rejected: 0, pending: 0}; D.edits.forEach(r => n[st(r)] = (n[st(r)] || 0) + 1);
-  $("cnt").textContent = (tab === "E" ? view.length + " shown | " : view.length + " candidates shown | ") + D.edits.length + " edits: " + n.accepted + " accepted, " + n.rejected + " rejected, " + n.pending + " pending";
+  const nA = D.edits.filter(r => (r.pass || "A") === "A").length, nB = D.edits.filter(r => r.pass === "B").length;
+  $("cnt").textContent = (tab === "E" ? view.length + " shown | " : view.length + " candidates shown | ") + nA + " Pass A + " + nB + " Gemini Pass B; " + n.accepted + " accepted, " + n.rejected + " rejected, " + n.pending + " pending";
   $("tabE").setAttribute("aria-selected", tab === "E"); $("tabC").setAttribute("aria-selected", tab === "C");
   ["bAccAll", "bRejAll", "fSt", "fConf"].forEach(id => $(id).disabled = tab === "C");
 }
@@ -135,7 +142,7 @@ document.addEventListener("keydown", e => {
   else if (k === "k") { sel = Math.max(sel - 1, 0); focusSel(); }
   else if (tab === "E" && "aru".includes(k)) { const r = view[page * PAGE + sel]; if (r) { set(r, k === "a" ? "accepted" : k === "r" ? "rejected" : "pending"); render(); focusSel(); } }
 });
-["fCat", "fRule", "fSt", "fConf", "fQ"].forEach(id => $(id).addEventListener("input", () => { page = 0; sel = 0; render(); }));
+["fSrc", "fCat", "fRule", "fSt", "fConf", "fQ"].forEach(id => $(id).addEventListener("input", () => { page = 0; sel = 0; render(); }));
 $("tabE").addEventListener("click", () => { tab = "E"; page = 0; sel = 0; render(); });
 $("tabC").addEventListener("click", () => { tab = "C"; page = 0; sel = 0; render(); });
 $("prev").addEventListener("click", () => { page = Math.max(0, page - 1); sel = 0; render(); window.scrollTo(0, 0); });

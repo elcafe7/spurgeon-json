@@ -184,5 +184,17 @@ class Render(unittest.TestCase):
         self.assertNotIn("\u2028", html)
 
 
+    def test_gemini_source_filter_and_badge(self):
+        d = Path(tempfile.mkdtemp())
+        a = row(id="A-1", original="te~t", replacement="test")
+        b = row(id="B-1", **{"pass": "B"}, original="va1·iable", replacement="variable", rule_id="gemini-batch", model="gemini-2.5-flash-lite")
+        render.render([a, b], [], d / "r.html", title="OCR purge review")
+        html = (d / "r.html").read_text(encoding="utf-8")
+        self.assertIn('id="fSrc"', html)
+        self.assertIn("Gemini Pass B", html)
+        self.assertIn("gemini-2.5-flash-lite", html)
+        self.assertIn("Pass A (deterministic)", html)
+
+
 if __name__ == "__main__":
     unittest.main()

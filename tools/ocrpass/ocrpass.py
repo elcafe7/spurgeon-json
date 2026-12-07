@@ -191,8 +191,13 @@ def cmd_show(a):
 def cmd_review_html(a):
     root, ep, cp = paths(a)
     out = Path(a.out) if a.out else root / "edits/review.html"
-    render.render(sidecar.read_rows(ep), sidecar.read_rows(cp), out, base_commit=BASE_COMMIT)
-    print(f"wrote {out} ({out.stat().st_size // 1024} KiB)")
+    edits = sidecar.read_rows(ep)
+    for extra in a.also:
+        more = sidecar.read_rows(Path(extra) if Path(extra).is_absolute() else root / extra)
+        # blocked/candidate rows stay in the sidecar for the record; only reviewable rows go on the page
+        edits.extend(r for r in more if r.get("status") in ("pending", "accepted", "rejected"))
+    render.render(edits, sidecar.read_rows(cp), out, base_commit=BASE_COMMIT)
+    print(f"wrote {out} ({out.stat().st_size // 1024} KiB, {len(edits)} edits)")
 
 
 def cmd_apply(a):
@@ -258,7 +263,7 @@ def main(argv=None):
         s.add_argument("--min-conf", type=float); s.add_argument("--all", action="store_true"); s.add_argument("--note")
         s.set_defaults(fn=cmd_setstatus, cmd_status=status)
     s = sp.add_parser("import-decisions"); s.add_argument("file"); s.set_defaults(fn=cmd_import_decisions)
-    s = sp.add_parser("review-html"); s.add_argument("--out"); s.set_defaults(fn=cmd_review_html)
+    s = sp.add_parser("review-html"); s.add_argument("--out"); s.add_argument("--also", nargs="*", default=[], help="extra sidecar files (e.g. Pass B rows) to include in the edits tab"); s.set_defaults(fn=cmd_review_html)
     s = sp.add_parser("apply"); s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_apply)
     s = sp.add_parser("passb-export"); s.add_argument("--out-dir", default="passb-batch")
     s.add_argument("--scenario", default="core", choices=list(passa.SCENARIOS)); s.add_argument("--per-request", type=int, default=batch.WINDOWS_PER_REQUEST)

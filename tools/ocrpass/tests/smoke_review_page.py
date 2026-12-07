@@ -29,8 +29,11 @@ with sync_playwright() as p:
     assert cards.count() == 100, cards.count()
     total = pg.inner_text("#cnt")
     assert "pending" in total, total
-    first_id = cards.nth(0).locator(".meta span").nth(0).inner_text()
-    second_id = cards.nth(1).locator(".meta span").nth(0).inner_text()
+    def edit_id(card):
+        return card.locator(".meta span").evaluate_all("els => els.map(e => e.textContent).find(t => /^[ABC]-/.test(t))")
+    first_id = edit_id(cards.nth(0))
+    second_id = edit_id(cards.nth(1))
+    assert first_id and first_id[0] in "AB" and second_id, (first_id, second_id)
     cards.nth(0).focus()
     pg.keyboard.press("a")                      # accept first
     pg.keyboard.press("j"); pg.keyboard.press("r")   # move on, reject second
@@ -44,6 +47,14 @@ with sync_playwright() as p:
     pg.select_option("#fCat", cats[0])
     shown = pg.inner_text("#cnt")
     pg.select_option("#fCat", "")
+    if pg.locator("#fSrc").count():
+        pg.select_option("#fSrc", "B")
+        src_shown = pg.inner_text("#cnt")
+        assert "Gemini" in src_shown or "shown" in src_shown, src_shown
+        # cards should be marked Gemini
+        badge = pg.locator("article.card").nth(0).locator(".src-b")
+        assert badge.count() == 1, "expected a Gemini badge on a Pass B card"
+        pg.select_option("#fSrc", "")
     # search
     pg.fill("#fQ", first_id); assert pg.locator("article.card").count() == 1
     pg.fill("#fQ", "")

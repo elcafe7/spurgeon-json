@@ -12,3 +12,8 @@ Everything here is **proposed, status `pending`, pinned to commit `7786ab1`**. N
 
 Workflow: open `review.html` -> decide -> Export -> `python3 tools/ocrpass/ocrpass.py import-decisions decisions.jsonl` ->
 `apply --dry-run` -> `apply` -> commit the volume diff. See `tools/ocrpass/README.md`.
+
+| `passB-1865-flash-lite.jsonl` | Gemini 2.5 Flash-Lite Pass B proposals for S&T 1865 leftovers (pending + blocked). From Actions run 47886987388. |
+| `passB-1865-flash-lite.md` | Counts, tokens, and cost for that run. |
+
+`review.html` includes Pass A pending edits **and** the pending Gemini Pass B rows (badge + Source filter). Blocked Pass B rows stay in the sidecar only. Accept/reject either kind the same way; `import-decisions` / `apply` still go through the validator.
