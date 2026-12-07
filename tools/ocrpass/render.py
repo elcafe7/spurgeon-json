@@ -15,12 +15,17 @@ def _slim(row):
     return {k: row[k] for k in KEEP if k in row and row[k] is not None}
 
 
+_Q = chr(39)
+CSP_META = ('<meta http-equiv="Content-Security-Policy" content="default-src ' + _Q + 'none' + _Q + '; script-src ' + _Q + 'unsafe-inline' + _Q
+            + '; style-src ' + _Q + 'unsafe-inline' + _Q + '">')
+
+
 def render(edits, cands, out_path, title="OCR purge review", base_commit="", index_link=False):
     payload = json.dumps({"title": title, "base": base_commit, "edits": [_slim(r) for r in edits],
                           "cands": [_slim(r) for r in cands]}, ensure_ascii=False, separators=(",", ":"))
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") \
                      .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    html = TEMPLATE.replace("/*DATA*/", payload)
+    html = TEMPLATE.replace("/*DATA*/", payload).replace("<!--CSP-->", CSP_META)
     if index_link:
         html = html.replace('<h1 id="ttl"></h1>', '<h1 id="ttl"></h1><div class="bar"><a href="index.html">&larr; all volumes</a></div>', 1)
     Path(out_path).write_text(html, encoding="utf-8")
@@ -28,6 +33,7 @@ def render(edits, cands, out_path, title="OCR purge review", base_commit="", ind
 
 TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
+<!--CSP-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OCR purge review</title>
 <style>
@@ -183,7 +189,7 @@ def render_site(sidecars, out_dir, summary, base_commit=""):
         for y, v in sorted(summary["volumes"].items()))
     tot = "<tr><th>Total</th>" + "".join(f"<th>{summary['total'][c]:,}</th>" for c in cols) + "</tr>"
     page = (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><!--CSP--><meta name="viewport" content="width=device-width,initial-scale=1">'
         "<title>OCR review: Sword and the Trowel</title><style>body{font:16px/1.5 Georgia,serif;background:#faf8f3;color:#1d1b17;max-width:980px;margin:1rem auto;padding:0 1rem}"
         "table{border-collapse:collapse;width:100%;font:15px system-ui,sans-serif}th,td{border-bottom:1px solid #d9d3c5;padding:.35rem .5rem;text-align:right}"
         "th:first-child,td:first-child{text-align:left}a{color:#1b5e8c}</style></head><body>"
@@ -192,4 +198,4 @@ def render_site(sidecars, out_dir, summary, base_commit=""):
         "<code>decisions.jsonl</code>, then <code>ocrpass.py --edits edits/st/st-YYYY.jsonl.gz import-decisions decisions.jsonl</code>. Nothing here changes a volume until <code>apply</code>.</p>"
         "<table><thead><tr><th>Volume</th>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead><tbody>" + tr + "</tbody><tfoot>" + tot + "</tfoot></table>"
         f"<p>Base commit {_h.escape(base_commit[:8])}. Pass B counts are per target; &ldquo;missing&rdquo; targets got no usable answer.</p></body></html>")
-    (out_dir / "index.html").write_text(page, encoding="utf-8")
+    (out_dir / "index.html").write_text(page.replace("<!--CSP-->", CSP_META), encoding="utf-8")

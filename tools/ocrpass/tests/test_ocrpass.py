@@ -332,6 +332,29 @@ class Collate(unittest.TestCase):
         self.assertIn("all volumes", page)
         self.assertEqual(page.count("</script>"), 1)
 
+class SidecarGz(unittest.TestCase):
+    def test_chunked_gzip_read_and_decompressed_cap(self):
+        d = Path(tempfile.mkdtemp())
+        rows = [row(id=f"A-t-a1-{i}", offset=i) for i in range(50)]
+        sidecar.write_rows(d / "s.jsonl.gz", rows)
+        self.assertEqual(len(sidecar.read_rows(d / "s.jsonl.gz")), 50)
+        old_chunk, old_cap = sidecar.GZ_CHUNK, sidecar.GZ_MAX_BYTES
+        try:
+            sidecar.GZ_CHUNK = 64                      # many chunks
+            self.assertEqual(len(sidecar.read_rows(d / "s.jsonl.gz")), 50)
+            sidecar.GZ_MAX_BYTES = 100
+            with self.assertRaises(ValueError):
+                sidecar.read_rows(d / "s.jsonl.gz")
+        finally:
+            sidecar.GZ_CHUNK, sidecar.GZ_MAX_BYTES = old_chunk, old_cap
+
+    def test_review_pages_have_csp(self):
+        d = Path(tempfile.mkdtemp())
+        render.render([row()], [], d / "r.html")
+        html = (d / "r.html").read_text()
+        self.assertIn("Content-Security-Policy", html)
+        self.assertIn("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'", html)
+
 
 if __name__ == "__main__":
     unittest.main()

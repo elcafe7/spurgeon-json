@@ -15,10 +15,24 @@ def read_rows(path):
     return [json.loads(l) for l in _read_text(p).splitlines() if l.strip()]
 
 
+# Caps on what one sidecar may expand to (a per-volume file is a few MB uncompressed; the whole magazine is ~30 MB).
+GZ_MAX_BYTES = 512 * 1024 * 1024
+GZ_CHUNK = 1024 * 1024
+
+
 def _read_text(p):
     if p.suffix == ".gz":
-        with gzip.open(p, "rt", encoding="utf-8") as f:
-            return f.read()
+        parts, total = [], 0
+        with gzip.open(p, "rb") as f:
+            while True:
+                chunk = f.read(GZ_CHUNK)          # read in chunks so a gzip bomb is stopped at the cap, not after it
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > GZ_MAX_BYTES:
+                    raise ValueError(f"{p}: decompressed size is over the {GZ_MAX_BYTES}-byte cap")
+                parts.append(chunk)
+        return b"".join(parts).decode("utf-8")
     return p.read_text(encoding="utf-8")
 
 
