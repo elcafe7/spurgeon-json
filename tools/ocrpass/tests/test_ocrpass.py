@@ -372,6 +372,19 @@ class Collate(unittest.TestCase):
         self.assertIn("all volumes", page)
         self.assertEqual(page.count("</script>"), 1)
 
+    def test_prior_sidecars_are_kept_and_new_run_fills_missing(self):
+        r1 = self.run_dir("r1", [{"n": 1, "replacement": "righteousness"}])          # n=2 never answered
+        out = self.d / "out"
+        self.collate.collate([r1], out, self.d)
+        before = {r["id"]: r for r in sidecar.read_rows(out / "st-1999.jsonl.gz")}
+        r2 = self.run_dir("r2", [{"n": 2, "replacement": "more"}])
+        summary, tot = self.collate.collate([r2], self.d / "out2", self.d, out)
+        after = {r["id"]: r for r in sidecar.read_rows(self.d / "out2/st-1999.jsonl.gz")}
+        self.assertEqual(set(before) <= set(after), True)
+        self.assertEqual((tot["pending"], tot["missing"]), (2, 0))
+        self.assertEqual((self.d / "out2/passB-missing.txt").read_text(), "")
+
+
 class SidecarGz(unittest.TestCase):
     def test_chunked_gzip_read_and_decompressed_cap(self):
         d = Path(tempfile.mkdtemp())
