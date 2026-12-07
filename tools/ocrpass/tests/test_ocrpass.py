@@ -148,7 +148,7 @@ class Batch(unittest.TestCase):
         man = batch.export_requests([self.cand], self.d / "out", self.d)
         key = man["requests"][0]["key"]
         res = self.d / "results.jsonl"
-        res.write_text(json.dumps({"key": key, "response": {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]}}) + "\n")
+        res.write_text(json.dumps({"key": key, "response": {"candidates": [{"content": {"parts": [{"text": answer if isinstance(answer, str) else json.dumps(answer)}]}}]}}) + "\n")
         return man, res
 
     def test_export_shape(self):
@@ -221,6 +221,21 @@ class Batch(unittest.TestCase):
         man, res = self._results([{"n": 1, "replacement": None, "why": "", "confidence": 0}])
         rows, rep = batch.import_results(res, [self.cand], man, self.d)
         self.assertEqual((rows, rep["null"]), ([], 1))
+
+    def test_truncated_output_keeps_complete_leading_answers(self):
+        txt = '[{"n": 1, "replacement": "the"}, {"n": 2, "replacement": null}, {"n": 3, "replacement": "wh'
+        ans, cut = batch.parse_answers(txt)
+        self.assertEqual((cut, [a["n"] for a in ans]), (True, [1, 2]))
+        self.assertEqual(batch.parse_answers('[{"n": 1, "replacement": "The", "why": "The word fits. The wor')[0], None)
+        self.assertEqual(batch.parse_answers('[{"n": 1, "replacement": "a"}]'), ([{"n": 1, "replacement": "a"}], False))
+        man, res = self._results(txt.replace('"n": 3, "replacement": "wh', '"n": 1, "replacement": "righteousness'))
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+
+    def test_request_is_bounded(self):
+        man = batch.export_requests([self.cand], self.d / "out3", self.d)
+        g = json.loads((self.d / "out3/requests.jsonl").read_text())["request"]["generationConfig"]
+        self.assertEqual(g["maxOutputTokens"], batch.MAX_OUTPUT_TOKENS)
+        self.assertEqual(set(g["responseSchema"]["items"]["properties"]), {"n", "replacement"})
 
     def test_derive_category(self):
         self.assertEqual(batch.derive_category("engaged•in", "engaged in"), "spacing")
