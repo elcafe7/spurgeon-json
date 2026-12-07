@@ -31,7 +31,8 @@ import urllib.request
 from pathlib import Path
 
 BASE = "https://generativelanguage.googleapis.com"
-HARD_MAX_REQUESTS = 100            # no flag can raise the cap above this
+HARD_MAX_REQUESTS = 100            # default ceiling for one submit
+LARGE_MAX_REQUESTS = 600           # only with --allow-large (the workflow's explicit confirm_full_run)
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED"}
@@ -64,7 +65,11 @@ def _check_schema(s, path="responseSchema"):
     return bad
 
 
-def check_requests(path, max_requests=HARD_MAX_REQUESTS):
+def ceiling(allow_large=False):
+    return LARGE_MAX_REQUESTS if allow_large else HARD_MAX_REQUESTS
+
+
+def check_requests(path, max_requests=HARD_MAX_REQUESTS, allow_large=False):
     """Return (count, problems) for a Batch API input file."""
     problems, keys, n = [], set(), 0
     raw = Path(path).read_bytes()
@@ -109,8 +114,12 @@ def check_requests(path, max_requests=HARD_MAX_REQUESTS):
             problems += [f"line {i}: {p}" for p in _check_schema(g["responseSchema"])]
     if n == 0:
         problems.append("no requests")
-    if n > min(max_requests, HARD_MAX_REQUESTS):
-        problems.append(f"{n} requests exceeds the cap of {min(max_requests, HARD_MAX_REQUESTS)}")
+    cap = min(max_requests, ceiling(allow_large))
+    if n > cap:
+        why = "" if max_requests <= ceiling(allow_large) else f" (the ceiling is {ceiling(allow_large)})"
+        if n > HARD_MAX_REQUESTS and not allow_large:
+            why += f"; more than {HARD_MAX_REQUESTS} requests needs confirm_full_run"
+        problems.append(f"{n} requests exceeds the cap of {cap}{why}")
     return n, problems
 
 
@@ -320,8 +329,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
     s = sp.add_parser("check"); s.add_argument("requests"); s.add_argument("--max-requests", type=int, default=HARD_MAX_REQUESTS)
+    s.add_argument("--allow-large", action="store_true", help=f"allow up to {LARGE_MAX_REQUESTS} requests (explicit full-run confirmation)")
     s = sp.add_parser("submit"); s.add_argument("requests"); s.add_argument("--model", required=True)
     s.add_argument("--display-name", required=True); s.add_argument("--max-requests", type=int, required=True)
+    s.add_argument("--allow-large", action="store_true", help=f"allow up to {LARGE_MAX_REQUESTS} requests (explicit full-run confirmation)")
     s.add_argument("--out", default="job.json")
     s = sp.add_parser("wait"); s.add_argument("--job", required=True); s.add_argument("--timeout-minutes", type=float, default=330)
     s.add_argument("--interval-seconds", type=float, default=60)
@@ -329,17 +340,17 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         if a.cmd == "check":
-            n, probs = check_requests(a.requests, a.max_requests)
+            n, probs = check_requests(a.requests, a.max_requests, a.allow_large)
             for x in probs[:20]:
                 print("PROBLEM", x)
             print(f"{n} requests, {len(probs)} problems")
             return 1 if probs else 0
         if a.cmd == "submit":
-            n, probs = check_requests(a.requests, a.max_requests)
+            n, probs = check_requests(a.requests, a.max_requests, a.allow_large)
             if probs:
                 raise BatchError("request file failed the shape check: " + "; ".join(probs[:3]))
-            if a.max_requests > HARD_MAX_REQUESTS:
-                raise BatchError(f"--max-requests may not exceed {HARD_MAX_REQUESTS}")
+            if a.max_requests > ceiling(a.allow_large):
+                raise BatchError(f"--max-requests may not exceed {ceiling(a.allow_large)}")
             sha = hashlib.sha256(Path(a.requests).read_bytes()).hexdigest()
             fname = upload(a.requests, a.display_name)
             job, _ = create(a.model, fname, a.display_name)

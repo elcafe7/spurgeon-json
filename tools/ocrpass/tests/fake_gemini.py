@@ -97,10 +97,9 @@ class Fake:
             req = json.loads(line)
             text = req["request"]["contents"][0]["parts"][0]["text"]
             answers = []
-            for m in re.finditer(r"id=(\S+) text='([^']*)'(?: \(dictionary candidates: ([^)]*)\))?", text):
-                cid, orig, cands = m.groups()
-                answers.append({"id": cid, "replacement": cands.split(", ")[0] if cands else None, "category": "misread_letter",
-                                "rationale": "fake", "confidence": 0.9})
+            for m in re.finditer(r"#(\d+) text='([^']*)'(?: \(possible words: ([^)]*)\))?", text):
+                n, orig, cands = m.groups()
+                answers.append({"n": int(n), "replacement": cands.split(", ")[0] if cands else None, "why": "fake", "confidence": 0.9})
             out.append(json.dumps({"key": req["key"], "response": {"candidates": [{"content": {"parts": [{"text": json.dumps(answers)}]}}]}}))
         return ("\n".join(out) + "\n").encode()
 
