@@ -17,6 +17,7 @@ import argparse
 import collections
 import json
 import sys
+import re
 import time
 from pathlib import Path
 
@@ -222,13 +223,45 @@ def cmd_apply(a):
     print(json.dumps(rep, indent=1))
 
 
+IDS_FILE_RE = re.compile(r"edits/st/[A-Za-z0-9._-]{1,60}\.txt")
+IDS_FILE_MAX_BYTES = 5 * 1024 * 1024      # 305 missing ids are about 6 KB; anything near this cap is not an ids list
+
+
+def read_only_ids(arg, root):
+    """Read a candidate-id list for --only-ids. Returns a set of ids.
+
+    Refuses: any path other than edits/st/<name>.txt (relative to `root`), a symlink anywhere on that path,
+    a file that does not really resolve under <root>/edits/st/, a non-regular file, and a file over IDS_FILE_MAX_BYTES."""
+    if not IDS_FILE_RE.fullmatch(arg):
+        raise SystemExit(f"--only-ids must be a path like edits/st/passB-missing.txt (got {arg!r})")
+    root = Path(root).resolve()
+    p = root / arg
+    for part in (root / "edits", root / "edits" / "st", p):
+        if part.is_symlink():
+            raise SystemExit(f"--only-ids: {part.relative_to(root)} is a symlink")
+    base = (root / "edits" / "st").resolve()
+    real = p.resolve()
+    if real.parent != base:
+        raise SystemExit(f"--only-ids: {arg} resolves outside edits/st/")
+    if not real.is_file():
+        raise SystemExit(f"--only-ids: not a regular file: {arg}")
+    size = real.stat().st_size
+    if size > IDS_FILE_MAX_BYTES:
+        raise SystemExit(f"--only-ids: {arg} is {size} bytes; the cap is {IDS_FILE_MAX_BYTES}")
+    with open(real, "r", encoding="utf-8") as f:
+        data = f.read(IDS_FILE_MAX_BYTES + 1)
+    if len(data.encode("utf-8")) > IDS_FILE_MAX_BYTES:
+        raise SystemExit(f"--only-ids: {arg} is over the {IDS_FILE_MAX_BYTES}-byte cap")
+    return {l.strip() for l in data.splitlines() if l.strip()}
+
+
 def cmd_passb_export(a):
     root, _, cp = paths(a)
     cands = sidecar.read_rows(cp)
     classes = passa.SCENARIOS[a.scenario]
     if a.only_ids:
         # re-run only these candidate ids (e.g. targets a previous run left unanswered); ids from other volumes are ignored
-        wanted = {l.strip() for l in Path(a.only_ids).read_text(encoding="utf-8").splitlines() if l.strip()}
+        wanted = read_only_ids(a.only_ids, root)
         have = {c["id"] for c in cands}
         cands = [c for c in cands if c["id"] in wanted]
         if not cands:

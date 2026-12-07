@@ -125,8 +125,14 @@ jobs:
           [[ "$SCOPE" =~ ^(all-st|st:[0-9]{4}(,[0-9]{4}){0,29})$ && "$LABEL" =~ ^[0-9a-z_]{1,40}$ ]] || { echo "::error::bad scope"; exit 1; }
           echo "SCOPE=$SCOPE" >> "$GITHUB_ENV"
           echo "LABEL=$LABEL" >> "$GITHUB_ENV"
-          [[ -z "$ONLY_IDS" || "$ONLY_IDS" =~ ^edits/st/[A-Za-z0-9._-]{1,60}\.txt$ ]] || { echo "::error::only_ids must be a file like edits/st/passB-missing.txt"; exit 1; }
-          [[ -z "$ONLY_IDS" || -f "$ONLY_IDS" ]] || { echo "::error::only_ids file not found: $ONLY_IDS"; exit 1; }
+          if [[ -n "$ONLY_IDS" ]]; then
+            [[ "$ONLY_IDS" =~ ^edits/st/[A-Za-z0-9._-]{1,60}\.txt$ ]] || { echo "::error::only_ids must be a file like edits/st/passB-missing.txt"; exit 1; }
+            [[ -d edits && ! -L edits && -d edits/st && ! -L edits/st && -f "$ONLY_IDS" && ! -L "$ONLY_IDS" ]] || { echo "::error::only_ids must be a regular file, not a symlink: $ONLY_IDS"; exit 1; }
+            real="$(realpath -e -- "$ONLY_IDS")" || { echo "::error::only_ids cannot be resolved"; exit 1; }
+            base="$(realpath -e -- edits/st)" || { echo "::error::edits/st cannot be resolved"; exit 1; }
+            [[ "$(dirname -- "$real")" == "$base" ]] || { echo "::error::only_ids resolves outside edits/st/"; exit 1; }
+            (( $(stat -c %s -- "$real") <= 5242880 )) || { echo "::error::only_ids file is over 5 MiB"; exit 1; }
+          fi
           [[ "$CONFIRM_FULL_RUN" =~ ^(true|false)$ ]] || { echo "::error::bad confirm_full_run"; exit 1; }
           [[ "$MODEL" =~ ^gemini-[a-z0-9][a-z0-9.-]{1,50}$ ]] || { echo "::error::odd model name"; exit 1; }
           [[ "$SCENARIO" =~ ^(core|core\+marks|everything)$ ]] || { echo "::error::bad scenario"; exit 1; }

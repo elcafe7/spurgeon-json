@@ -132,6 +132,25 @@ def main():
                 idsf.parent.rmdir()
             except OSError:
                 pass
+        # 2d. symlink and oversize ids files are refused before anything is exported
+        idsf = REPO / "edits/st/_sim-link.txt"; idsf.parent.mkdir(exist_ok=True)
+        big = REPO / "edits/st/_sim-big.txt"
+        try:
+            idsf.symlink_to(REPO / "edits/st/_sim-ids-target.txt")
+            r = run_workflow(fake, have_key=False, only_ids="edits/st/_sim-link.txt")
+            assert not r["ok"] and r["failed"] == "Check inputs", r["log"]
+            idsf.unlink()
+            with open(big, "wb") as f:
+                f.truncate(6 * 1024 * 1024)
+            r = run_workflow(fake, have_key=False, only_ids="edits/st/_sim-big.txt")
+            assert not r["ok"] and r["failed"] == "Check inputs", r["log"]
+            results["only_ids_hardening"] = "symlink and 6 MiB ids file refused in Check inputs"
+        finally:
+            idsf.unlink(missing_ok=True); big.unlink(missing_ok=True)
+            try:
+                idsf.parent.rmdir()
+            except OSError:
+                pass
         # 3. live run without the secret is refused
         r = run_workflow(fake, dry_run="false", have_key=False)
         assert not r["ok"] and r["failed"] == "Check inputs" and not fake.requests
