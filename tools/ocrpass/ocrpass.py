@@ -305,7 +305,7 @@ def cmd_review_site(a):
 
 def cmd_passb_collate(a):
     import collate
-    summary, tot = collate.collate(a.run, a.out_dir, Path(a.root).resolve())
+    summary, tot = collate.collate(a.run, a.out_dir, Path(a.root).resolve(), a.prior)
     for y, v in summary.items():
         print(y, json.dumps({k: v[k] for k in v if k != "runs"}))
     print("total", json.dumps(tot))
@@ -346,8 +346,8 @@ def main(argv=None):
     s.add_argument("--model", default="gemini-4-hydrogen"); s.set_defaults(fn=cmd_passb_export)
     s = sp.add_parser("passb-import"); s.add_argument("results"); s.add_argument("--manifest", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_passb_import)
     s = sp.add_parser("review-site"); s.add_argument("--sidecars", required=True, help="folder written by passb-collate"); s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_review_site)
-    s = sp.add_parser("passb-collate"); s.add_argument("--run", action="append", required=True, help="downloaded workflow artifact folder (repeat; later overrides earlier)")
-    s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_passb_collate)
+    s = sp.add_parser("passb-collate"); s.add_argument("--run", action="append", default=[], help="downloaded workflow artifact folder (repeat; later overrides earlier)")
+    s.add_argument("--out-dir", required=True); s.add_argument("--prior", help="folder of sidecars from an earlier collate (e.g. edits/st) to start from"); s.set_defaults(fn=cmd_passb_collate)
     s = sp.add_parser("passb-estimate"); s.add_argument("--scope", default="all-st"); s.set_defaults(fn=cmd_passb_estimate)
 
     a = p.parse_args(argv)

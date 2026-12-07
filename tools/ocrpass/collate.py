@@ -22,13 +22,38 @@ def year_of(row):
     return m.group(1) if m else None
 
 
-def collate(run_dirs, out_dir, root=ROOT):
+def collate(run_dirs, out_dir, root=ROOT, prior_dir=None):
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     a_rows = {}                                   # id -> Pass A edit row
     b_rows = {}                                   # candidate id -> Pass B row (pending/blocked)
     outcome = {}                                  # candidate id -> pending|blocked|null|unchanged|missing
     cand_year = {}
+    summary_prior_extra = {}
     runs = defaultdict(set)
+    if prior_dir is not None:
+        # start from the sidecars already in the repository (written by an earlier collate) instead of old artifacts,
+        # then let the new run(s) override the targets they answered
+        prior_dir = Path(prior_dir)
+        old = json.loads((prior_dir / "passB-summary.json").read_text(encoding="utf-8"))
+        for sc in sorted(prior_dir.glob("st-*.jsonl.gz")):
+            for r in sidecar.read_rows(sc):
+                y = year_of(r)
+                if r["pass"] == "A":
+                    a_rows[r["id"]] = r
+                else:
+                    cid = "C" + r["id"][1:]
+                    b_rows[cid] = r
+                    outcome[cid] = r["status"]
+                    cand_year[cid] = y
+        for line in (prior_dir / "passB-missing.txt").read_text(encoding="utf-8").splitlines():
+            cid = line.strip()
+            if cid:
+                outcome.setdefault(cid, "missing")
+                cand_year.setdefault(cid, cid.split("-")[1][-4:])
+        for y, v in old["volumes"].items():
+            runs[y].update(v.get("runs", []))
+        for y, v in old["volumes"].items():          # targets that were answered null or unchanged leave no row: keep their counts
+            summary_prior_extra[y] = (v["null"], v["unchanged"])
     for d in map(Path, run_dirs):
         man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
         cands = sidecar.read_rows(d / "candidates.jsonl")
@@ -68,6 +93,11 @@ def collate(run_dirs, out_dir, root=ROOT):
         summary[y] = dict(passA_edits=sum(1 for r in rows if r["pass"] == "A"), targets=sum(cnt.values()), pending=cnt["pending"],
                           blocked=cnt["blocked"], null=cnt["null"], unchanged=cnt["unchanged"], missing=cnt["missing"],
                           runs=sorted(runs.get(y, [])))
+        if y in summary_prior_extra:
+            # prior sidecars do not store the null / unchanged targets; add the counts they were known to have
+            for k, extra in zip(("null", "unchanged"), summary_prior_extra[y]):
+                summary[y][k] += extra
+            summary[y]["targets"] += sum(summary_prior_extra[y])
     tot = {k: sum(v[k] for v in summary.values()) for k in ("passA_edits", "targets", "pending", "blocked", "null", "unchanged", "missing")}
     (out_dir / "passB-summary.json").write_text(json.dumps(dict(base_commit=BASE_COMMIT, total=tot, volumes=summary), indent=1) + "\n", encoding="utf-8")
     missing = sorted(cid for cid, o in outcome.items() if o == "missing")

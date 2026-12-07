@@ -20,7 +20,7 @@ Workflow for one volume:
 2. `python3 tools/ocrpass/ocrpass.py --edits edits/st/st-1866.jsonl.gz import-decisions decisions.jsonl`
 3. `python3 tools/ocrpass/ocrpass.py --edits edits/st/st-1866.jsonl.gz apply --dry-run`, then `apply`, then commit the volume diff.
 
-Rebuild everything from downloaded workflow artifacts: `ocrpass.py passb-collate --run <artifact dir> [--run ...] --out-dir edits/st`, then `ocrpass.py review-site --sidecars edits/st --out-dir edits/review`.
+Rebuild everything from downloaded workflow artifacts: `ocrpass.py passb-collate --run <artifact dir> [--run ...] --out-dir edits/st`. To fold a later run (for example the missing-only re-run) into the sidecars already committed: `ocrpass.py passb-collate --prior edits/st --run <new artifact dir> --out-dir edits/st`, then `ocrpass.py review-site --sidecars edits/st --out-dir edits/review`.
 
 ## Earlier Pass A proposals: S&T 1865 + Pulpit hyphen splits
 
