@@ -209,8 +209,13 @@ def cmd_show(a):
 def cmd_review_html(a):
     root, ep, cp = paths(a)
     out = Path(a.out) if a.out else root / "edits/review.html"
-    render.render(sidecar.read_rows(ep), sidecar.read_rows(cp), out, base_commit=BASE_COMMIT)
-    print(f"wrote {out} ({out.stat().st_size // 1024} KiB)")
+    edits = sidecar.read_rows(ep)
+    for extra in a.also:
+        more = sidecar.read_rows(Path(extra) if Path(extra).is_absolute() else root / extra)
+        # blocked/candidate rows stay in the sidecar for the record; only reviewable rows go on the page
+        edits.extend(r for r in more if r.get("status") in ("pending", "accepted", "rejected"))
+    render.render(edits, sidecar.read_rows(cp), out, base_commit=BASE_COMMIT)
+    print(f"wrote {out} ({out.stat().st_size // 1024} KiB, {len(edits)} edits)")
 
 
 def cmd_apply(a):
@@ -248,6 +253,23 @@ def cmd_passb_import(a):
     print(json.dumps(rep), f"-> {out}")
 
 
+def cmd_review_site(a):
+    root = Path(a.root).resolve()
+    src = Path(a.sidecars)
+    summ = json.loads((src / "passB-summary.json").read_text(encoding="utf-8"))
+    files = sorted(src.glob("st-*.jsonl.gz"))
+    render.render_site(files, a.out_dir, summ, BASE_COMMIT)
+    print(f"wrote {len(files)} volume pages + index.html to {a.out_dir}")
+
+
+def cmd_passb_collate(a):
+    import collate
+    summary, tot = collate.collate(a.run, a.out_dir, Path(a.root).resolve())
+    for y, v in summary.items():
+        print(y, json.dumps({k: v[k] for k in v if k != "runs"}))
+    print("total", json.dumps(tot))
+
+
 def cmd_passb_estimate(a):
     root = Path(a.root).resolve()
     an = passa.analyse_files(scope_files(a.scope, root), load_vocab(), root)
@@ -276,12 +298,15 @@ def main(argv=None):
         s.add_argument("--min-conf", type=float); s.add_argument("--all", action="store_true"); s.add_argument("--note")
         s.set_defaults(fn=cmd_setstatus, cmd_status=status)
     s = sp.add_parser("import-decisions"); s.add_argument("file"); s.set_defaults(fn=cmd_import_decisions)
-    s = sp.add_parser("review-html"); s.add_argument("--out"); s.set_defaults(fn=cmd_review_html)
+    s = sp.add_parser("review-html"); s.add_argument("--out"); s.add_argument("--also", nargs="*", default=[], help="extra sidecar files (e.g. Pass B rows) to include in the edits tab"); s.set_defaults(fn=cmd_review_html)
     s = sp.add_parser("apply"); s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_apply)
     s = sp.add_parser("passb-export"); s.add_argument("--out-dir", default="passb-batch")
     s.add_argument("--scenario", default="core", choices=list(passa.SCENARIOS)); s.add_argument("--per-request", type=int, default=batch.WINDOWS_PER_REQUEST)
     s.add_argument("--model", default="gemini-4-hydrogen"); s.set_defaults(fn=cmd_passb_export)
     s = sp.add_parser("passb-import"); s.add_argument("results"); s.add_argument("--manifest", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_passb_import)
+    s = sp.add_parser("review-site"); s.add_argument("--sidecars", required=True, help="folder written by passb-collate"); s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_review_site)
+    s = sp.add_parser("passb-collate"); s.add_argument("--run", action="append", required=True, help="downloaded workflow artifact folder (repeat; later overrides earlier)")
+    s.add_argument("--out-dir", required=True); s.set_defaults(fn=cmd_passb_collate)
     s = sp.add_parser("passb-estimate"); s.add_argument("--scope", default="all-st"); s.set_defaults(fn=cmd_passb_estimate)
 
     a = p.parse_args(argv)

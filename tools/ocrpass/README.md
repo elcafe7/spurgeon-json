@@ -124,3 +124,12 @@ gh workflow run ocr-passb-batch.yml --repo elcafe7/spurgeon-json -f dry_run=fals
 `tools/ocrpass/gemini_batch.py` is the stdlib-only client (`check`, `submit`, `wait`, `fetch`); `tests/fake_gemini.py` is a local stand-in for
 the API (wire format recorded from the official google-genai SDK) used by `tests/test_gemini_batch.py` and by
 `tests/simulate_workflow.py`, which runs the workflow's real `run:` blocks end to end without a key.
+
+## Collating Pass B runs and the review site
+
+`ocrpass.py passb-collate --run DIR [--run DIR ...] --out-dir edits/st` re-imports downloaded workflow artifacts (each DIR holds
+`manifest.json`, `results.jsonl`, `candidates.jsonl`, `passA-scan.jsonl`) and writes one sidecar per volume, `st-YYYY.jsonl.gz`
+(Pass A edits plus Pass B pending/blocked rows), `passB-summary.json` (per-volume counts) and `passB-missing.txt`. Later `--run`
+folders replace earlier Gemini rows for the same target; a later run that did not answer a target never erases an earlier answer.
+`.jsonl.gz` sidecars work with every command (`--edits edits/st/st-1866.jsonl.gz ...`) and are written deterministically.
+`ocrpass.py review-site --sidecars edits/st --out-dir edits/review` writes one page per volume plus `index.html`.
