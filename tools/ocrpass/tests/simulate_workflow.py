@@ -25,7 +25,7 @@ PY312 = os.environ.get("PY312", str(Path.home() / ".local/share/uv/python/cpytho
 
 
 def run_workflow(fake, **inp):
-    inputs = dict(volumes="1865", confirm_full_run="false", model="gemini-2.5-flash-lite", scenario="core", dry_run="true", max_requests="30",
+    inputs = dict(volumes="1865", confirm_full_run="false", only_ids="", model="gemini-2.5-flash-lite", scenario="core", dry_run="true", max_requests="30",
                   windows_per_request="40", batch_job="", poll_minutes="5", have_key=True)
     inputs.update(inp)
     tmp = Path(tempfile.mkdtemp())
@@ -39,7 +39,7 @@ def run_workflow(fake, **inp):
                 GITHUB_RUN_ID="4242", OUT=str(out_dir), GEMINI_API_BASE=f"http://127.0.0.1:{fake.port}", PYTHONDONTWRITEBYTECODE="1")
     for k in ("GEMINI_API_KEY",):
         base.pop(k, None)
-    base.update(VOLUMES=inputs["volumes"], CONFIRM_FULL_RUN=inputs["confirm_full_run"], MODEL=inputs["model"], SCENARIO=inputs["scenario"], DRY_RUN=inputs["dry_run"],
+    base.update(VOLUMES=inputs["volumes"], CONFIRM_FULL_RUN=inputs["confirm_full_run"], ONLY_IDS=inputs["only_ids"], MODEL=inputs["model"], SCENARIO=inputs["scenario"], DRY_RUN=inputs["dry_run"],
                 MAX_REQUESTS=inputs["max_requests"], PER_REQUEST=inputs["windows_per_request"], BATCH_JOB=inputs["batch_job"],
                 POLL_MINUTES=inputs["poll_minutes"])
     outputs = {}
@@ -103,18 +103,54 @@ def main():
         assert not fake.requests, "dry run touched the network"
         assert "estimated cost" in r["summary"] and (r["out"] / "requests.jsonl").exists() and not (r["out"] / "job.json").exists()
         results["dry_run"] = "ok: %s" % r["summary"].splitlines()[1]
+        first_ids = [t for q in json.loads((r["out"] / "manifest.json").read_text())["requests"] for t in q["targets"]]
         # 2. bad inputs are refused before anything runs
-        for bad in (dict(volumes="1865; rm -rf /"), dict(volumes="1865,1865"), dict(volumes="1999"), dict(volumes="1865,"), dict(model="gemini x"), dict(max_requests="0"), dict(max_requests="500"), dict(max_requests="601", confirm_full_run="true"), dict(volumes="all", max_requests="600"), dict(batch_job="batches/../x"),
+        for bad in (dict(volumes="1865; rm -rf /"), dict(volumes="1865,1865"), dict(volumes="1999"), dict(volumes="1865,"), dict(model="gemini x"), dict(max_requests="0"), dict(max_requests="500"), dict(max_requests="601", confirm_full_run="true"), dict(volumes="all", max_requests="600"), dict(only_ids="../etc/passwd"), dict(only_ids="edits/st/nope.txt"), dict(only_ids="edits/st/x.txt; id"), dict(batch_job="batches/../x"),
                     dict(scenario="all")):
             r = run_workflow(fake, **bad)
             assert not r["ok"] and r["failed"] == "Check inputs", (bad, r["log"])
-        results["bad_inputs"] = "refused (11 cases)"
+        results["bad_inputs"] = "refused (14 cases)"
         # 2b. two volumes in one run, still under the plain cap
         r = run_workflow(fake, volumes="1865,1866", max_requests="100", have_key=False)
         assert r["ok"], r["log"]
         m = json.loads((r["out"] / "manifest.json").read_text())
         assert {t.split("-")[1] for q in m["requests"] for t in q["targets"]} == {"st1865", "st1866"}
         results["two_volumes"] = "ok: %d requests" % len(m["requests"])
+        # 2c. re-run of chosen ids only: 3 ids out of the volume's targets
+        idsf = REPO / "edits/st/_sim-ids.txt"
+        idsf.parent.mkdir(exist_ok=True)
+        try:
+            idsf.write_text("".join(i + "\n" for i in first_ids[:3]) + "C-st1999-a1-1\n")
+            r = run_workflow(fake, have_key=False, only_ids="edits/st/_sim-ids.txt")
+            assert r["ok"], r["log"]
+            m = json.loads((r["out"] / "manifest.json").read_text())
+            assert m["targets"] == 3, m["targets"]
+            results["only_ids"] = "ok: 3 targets, 1 foreign id ignored"
+        finally:
+            idsf.unlink(missing_ok=True)
+            try:
+                idsf.parent.rmdir()
+            except OSError:
+                pass
+        # 2d. symlink and oversize ids files are refused before anything is exported
+        idsf = REPO / "edits/st/_sim-link.txt"; idsf.parent.mkdir(exist_ok=True)
+        big = REPO / "edits/st/_sim-big.txt"
+        try:
+            idsf.symlink_to(REPO / "edits/st/_sim-ids-target.txt")
+            r = run_workflow(fake, have_key=False, only_ids="edits/st/_sim-link.txt")
+            assert not r["ok"] and r["failed"] == "Check inputs", r["log"]
+            idsf.unlink()
+            with open(big, "wb") as f:
+                f.truncate(6 * 1024 * 1024)
+            r = run_workflow(fake, have_key=False, only_ids="edits/st/_sim-big.txt")
+            assert not r["ok"] and r["failed"] == "Check inputs", r["log"]
+            results["only_ids_hardening"] = "symlink and 6 MiB ids file refused in Check inputs"
+        finally:
+            idsf.unlink(missing_ok=True); big.unlink(missing_ok=True)
+            try:
+                idsf.parent.rmdir()
+            except OSError:
+                pass
         # 3. live run without the secret is refused
         r = run_workflow(fake, dry_run="false", have_key=False)
         assert not r["ok"] and r["failed"] == "Check inputs" and not fake.requests

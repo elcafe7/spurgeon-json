@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import apply as apply_mod  # noqa: E402
 import batch  # noqa: E402
 import render  # noqa: E402
+import ocrpass  # noqa: E402
 import sidecar  # noqa: E402
 import validate  # noqa: E402
 from common import BASE_COMMIT, dump_volume  # noqa: E402
@@ -237,6 +238,45 @@ class Batch(unittest.TestCase):
         g = json.loads((self.d / "out3/requests.jsonl").read_text())["request"]["generationConfig"]
         self.assertEqual(g["maxOutputTokens"], batch.MAX_OUTPUT_TOKENS)
         self.assertEqual(set(g["responseSchema"]["items"]["properties"]), {"n", "replacement"})
+
+    def _export_cli(self, cp, only):
+        return subprocess.run([sys.executable, str(Path(batch.__file__).parent / "ocrpass.py"), "--root", str(self.d), "--cands", str(cp), "passb-export",
+                               "--out-dir", str(self.d / "o"), "--only-ids", only], capture_output=True, text=True)
+
+    def test_only_ids_filters_the_export_cli(self):
+        cp = self.d / "c.jsonl"; sidecar.write_rows(cp, [self.cand])
+        (self.d / "edits/st").mkdir(parents=True)
+        ids = self.d / "edits/st/ids.txt"; ids.write_text(self.cand["id"] + "\nC-elsewhere-1\n")
+        r = self._export_cli(cp, "edits/st/ids.txt")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("1 of 2 ids", r.stdout)
+        ids.write_text("C-elsewhere-1\n")
+        self.assertNotEqual(self._export_cli(cp, "edits/st/ids.txt").returncode, 0)
+
+    def test_only_ids_refuses_symlinks_escapes_and_oversize(self):
+        cp = self.d / "c.jsonl"; sidecar.write_rows(cp, [self.cand])
+        st = self.d / "edits/st"; st.mkdir(parents=True)
+        outside = self.d / "secret.txt"; outside.write_text(self.cand["id"] + "\n")
+        (st / "link.txt").symlink_to(outside)
+        (st / "dir.txt").mkdir()
+        (st / "ok.txt").write_text(self.cand["id"] + "\n")
+        self.assertEqual(self._export_cli(cp, "edits/st/ok.txt").returncode, 0)
+        for bad in ("edits/st/link.txt", "edits/st/dir.txt", "edits/st/../secret.txt", "secret.txt", str(outside), "edits/st/x.txt; id", "edits/st/nope.txt"):
+            r = self._export_cli(cp, bad)
+            self.assertNotEqual(r.returncode, 0, bad)
+        # a symlinked edits/st directory is refused too
+        real_dir = self.d / "real-st"; st.rename(real_dir)
+        st.symlink_to(real_dir, target_is_directory=True)
+        self.assertNotEqual(self._export_cli(cp, "edits/st/ok.txt").returncode, 0)
+        st.unlink(); real_dir.rename(st)
+        import ocrpass
+        old = ocrpass.IDS_FILE_MAX_BYTES
+        try:
+            ocrpass.IDS_FILE_MAX_BYTES = 4
+            with self.assertRaises(SystemExit):
+                ocrpass.read_only_ids("edits/st/ok.txt", self.d)
+        finally:
+            ocrpass.IDS_FILE_MAX_BYTES = old
 
     def test_derive_category(self):
         self.assertEqual(batch.derive_category("engaged•in", "engaged in"), "spacing")

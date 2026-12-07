@@ -17,6 +17,7 @@ import argparse
 import collections
 import json
 import sys
+import re
 import time
 from pathlib import Path
 
@@ -227,10 +228,50 @@ def cmd_apply(a):
     print(json.dumps(rep, indent=1))
 
 
+IDS_FILE_RE = re.compile(r"edits/st/[A-Za-z0-9._-]{1,60}\.txt")
+IDS_FILE_MAX_BYTES = 5 * 1024 * 1024      # 305 missing ids are about 6 KB; anything near this cap is not an ids list
+
+
+def read_only_ids(arg, root):
+    """Read a candidate-id list for --only-ids. Returns a set of ids.
+
+    Refuses: any path other than edits/st/<name>.txt (relative to `root`), a symlink anywhere on that path,
+    a file that does not really resolve under <root>/edits/st/, a non-regular file, and a file over IDS_FILE_MAX_BYTES."""
+    if not IDS_FILE_RE.fullmatch(arg):
+        raise SystemExit(f"--only-ids must be a path like edits/st/passB-missing.txt (got {arg!r})")
+    root = Path(root).resolve()
+    p = root / arg
+    for part in (root / "edits", root / "edits" / "st", p):
+        if part.is_symlink():
+            raise SystemExit(f"--only-ids: {part.relative_to(root)} is a symlink")
+    base = (root / "edits" / "st").resolve()
+    real = p.resolve()
+    if real.parent != base:
+        raise SystemExit(f"--only-ids: {arg} resolves outside edits/st/")
+    if not real.is_file():
+        raise SystemExit(f"--only-ids: not a regular file: {arg}")
+    size = real.stat().st_size
+    if size > IDS_FILE_MAX_BYTES:
+        raise SystemExit(f"--only-ids: {arg} is {size} bytes; the cap is {IDS_FILE_MAX_BYTES}")
+    with open(real, "r", encoding="utf-8") as f:
+        data = f.read(IDS_FILE_MAX_BYTES + 1)
+    if len(data.encode("utf-8")) > IDS_FILE_MAX_BYTES:
+        raise SystemExit(f"--only-ids: {arg} is over the {IDS_FILE_MAX_BYTES}-byte cap")
+    return {l.strip() for l in data.splitlines() if l.strip()}
+
+
 def cmd_passb_export(a):
     root, _, cp = paths(a)
     cands = sidecar.read_rows(cp)
     classes = passa.SCENARIOS[a.scenario]
+    if a.only_ids:
+        # re-run only these candidate ids (e.g. targets a previous run left unanswered); ids from other volumes are ignored
+        wanted = read_only_ids(a.only_ids, root)
+        have = {c["id"] for c in cands}
+        cands = [c for c in cands if c["id"] in wanted]
+        if not cands:
+            raise SystemExit(f"--only-ids: none of the {len(wanted)} ids is a candidate in this scope")
+        print(f"--only-ids: {len(cands)} of {len(wanted)} ids are in this scope ({len(wanted - have)} belong elsewhere)")
     man = batch.export_requests(cands, a.out_dir, root, classes, a.per_request, a.model)
     print(f"{man['windows']} windows, {man['targets']} targets, {len(man['requests'])} requests -> {a.out_dir}/requests.jsonl")
     est = batch.estimate_for_manifest(man, a.model)
@@ -300,7 +341,7 @@ def main(argv=None):
     s = sp.add_parser("import-decisions"); s.add_argument("file"); s.set_defaults(fn=cmd_import_decisions)
     s = sp.add_parser("review-html"); s.add_argument("--out"); s.add_argument("--also", nargs="*", default=[], help="extra sidecar files (e.g. Pass B rows) to include in the edits tab"); s.set_defaults(fn=cmd_review_html)
     s = sp.add_parser("apply"); s.add_argument("--dry-run", action="store_true"); s.set_defaults(fn=cmd_apply)
-    s = sp.add_parser("passb-export"); s.add_argument("--out-dir", default="passb-batch")
+    s = sp.add_parser("passb-export"); s.add_argument("--only-ids", help="text file of candidate ids; export only those"); s.add_argument("--out-dir", default="passb-batch")
     s.add_argument("--scenario", default="core", choices=list(passa.SCENARIOS)); s.add_argument("--per-request", type=int, default=batch.WINDOWS_PER_REQUEST)
     s.add_argument("--model", default="gemini-4-hydrogen"); s.set_defaults(fn=cmd_passb_export)
     s = sp.add_parser("passb-import"); s.add_argument("results"); s.add_argument("--manifest", required=True); s.add_argument("--out"); s.set_defaults(fn=cmd_passb_import)
