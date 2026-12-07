@@ -1,0 +1,83 @@
+# ocrpass: traceable OCR-artifact purge for the Spurgeon JSON corpus
+
+Pure standard-library Python 3 (the review-page smoke test also needs Playwright). Nothing here calls a network or
+needs a key. The volumes are changed only by `ocrpass.py apply`, and only for rows a human marked `accepted`.
+
+## Model
+
+* **Sidecar, not in-place edits.** One JSONL row per proposed edit:
+  `id, pass, status, file, record, field, offset, length, original, replacement, category, rule_id, rationale, confidence,
+  context_before, context_after, base_commit, blob` (+ `model`, `prompt_version`, `decision_note` for Pass B).
+  `offset`/`length` address the record's `text` string; `blob` is the git blob id of the volume it was made against.
+* **Statuses:** `pending` (proposed), `accepted`, `rejected`, `applied`, `blocked` (failed the validator, or stale after an
+  apply), `candidate` (unresolved spot, Pass B input; `replacement` is null).
+* **Categories:** `misread_letter`, `stray_symbol`, `hyphenation`, `spacing`, `running_header`, `page_number`,
+  `footnote_debris`, `punctuation`, `column_interleave`, `other`. Pass A only emits the first four.
+* **Pass A (free, deterministic)** repairs OCR damage by series-local vocabulary: damaged glyphs (`~ · \ < > ^ |` ligature
+  symbols, digits inside words) are replaced only when exactly one real word fits (`dict-unique`), one word is >=300x more
+  frequent than the runner-up (`dict-dominant`), or the neighbouring words decide it (`dict-context`, confidence 0.85, the
+  weakest tier: review it first). `title-mr` fixes `l\ir`, `111r`, `llr` -> `Mr`. Hyphen splits are joined only when the
+  joined word is attested (`hyphen-join`) or the series spells it hyphenated (`hyphen-keep`, drops only the space).
+  The vocabulary comes from the Sword and the Trowel text itself, because the Pulpit text is modernised.
+* **Never auto-fixed:** column interleaves (most S&T `word- word` pairs; they need the page image), proper names the
+  vocabulary cannot prove, tables of figures, bullet debris. These stay `candidate` rows.
+* **No modernisation:** the validator denies period spellings turning modern (`shew`->`show`, `labour`->`labor`, `thy`->`your`) and
+  rejects any edit whose changed characters are not OCR-suspect symbols.
+
+## Validator (runs on scan, review, and again inside apply)
+
+Exact span match against the pinned text plus 40 chars of context either side; per-category Levenshtein cap; each changed
+region (optimal alignment that prefers blaming the damaged glyph) must contain a suspect symbol; no replacement may contain a
+damage symbol; hyphenation must be exactly left+right; no overlapping edits; `column_interleave` can never be accepted;
+base commit and blob must match the file on disk.
+
+## Commands
+
+```
+python3 tools/ocrpass/ocrpass.py scan [--scope 1865-pulpit|all-st|all|st:1865,1866]
+python3 tools/ocrpass/ocrpass.py validate | stats | list --rule dict-context | show ID
+python3 tools/ocrpass/ocrpass.py accept --rule hyphen-join       # or --id A.. B.., --category, --min-conf 0.9, --all
+python3 tools/ocrpass/ocrpass.py reject --id A-st1865-a156-707 --note "real word"
+python3 tools/ocrpass/ocrpass.py review-html                    # writes edits/review.html (open it with file://)
+python3 tools/ocrpass/ocrpass.py import-decisions decisions.jsonl   # exported by the page
+python3 tools/ocrpass/ocrpass.py apply --dry-run ; ... apply
+python3 tools/ocrpass/ocrpass.py dryrun --scope all-st --out report.json   # coverage + Pass B size/cost, writes nothing to the corpus
+```
+
+`--root DIR` points every command at another checkout (use a `git worktree` to rehearse). `apply` is all-or-nothing, writes each
+volume byte-exact (`json.dumps(ensure_ascii=False, indent=1)`), shifts the pulpit `page_breaks` offsets with each splice (a
+break inside a joined hyphen split stays on the first character of the right fragment), and splices the same words into the
+trailing `full_text`, located by verbatim context (unique match only; unmatched rows are listed, never guessed). After an apply,
+remaining unapplied rows in the touched files are marked `blocked: stale` because their offsets moved: re-run `scan`.
+`git diff` of the volume is then the audit trail, and every changed word maps to a row id and a rule.
+
+## Review page
+
+`edits/review.html` is one self-contained file (data embedded, no server, no network, rendered with `textContent` only).
+Filter by category, rule, status, confidence or text; `j`/`k` move, `a` accept, `r` reject, `u` undo; bulk accept/reject of the
+filtered set; decisions persist in localStorage and leave as `decisions.jsonl`. A second tab lists the Pass B candidates read-only.
+
+## Pass B as a Gemini Batch API job (not run; nothing here spends money)
+
+```
+passb-export --scenario core --out-dir passb-batch     # requests.jsonl + manifest.json
+   (upload requests.jsonl with the Batch API, wait up to 24 h, download the results file)
+passb-import results.jsonl --manifest passb-batch/manifest.json --out edits/passB-1865-pulpit.jsonl
+```
+
+Each JSONL line is `{"key": "ocrB-00007", "request": {contents, system_instruction, generation_config}}`; one request carries
+~40 windows (about +-250 chars around each target, targets marked `[[T1:...]]`, dictionary candidates as hints). The model must
+answer a JSON list `{id, replacement|null, category, rationale, confidence}`, where `id` is the candidate id. Import maps answers back by `id`,
+builds `pass: "B"` rows with `model` and `prompt_version`, and pushes every row through the same validator: valid -> `pending`
+for human review, invalid -> `blocked` with the reasons, `null` -> stays a candidate. Batch pricing is 50% of standard
+(<https://ai.google.dev/gemini-api/docs/batch-api>, prices at <https://ai.google.dev/gemini-api/docs/pricing>). Creation of a batch job is
+not idempotent, so keep `manifest.json` and never re-submit a file that already has a job. Request/response shapes follow the
+Batch API docs but have not been exercised against the live service.
+
+## Tests
+
+```
+python3 -m unittest discover -s tools/ocrpass/tests -p "test_*.py"          # 21 unit tests
+python3 tools/ocrpass/tests/verify_apply.py ROOT EDITS.jsonl                 # independent check of an apply run
+python3 tools/ocrpass/tests/smoke_review_page.py edits/review.html            # headless Chromium over file://
+```

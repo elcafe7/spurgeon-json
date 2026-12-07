@@ -1,0 +1,188 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import apply as apply_mod  # noqa: E402
+import batch  # noqa: E402
+import render  # noqa: E402
+import validate  # noqa: E402
+from common import BASE_COMMIT, dump_volume  # noqa: E402
+
+
+def row(**kw):
+    base = dict(id="A-t-a1-0", **{"pass": "A"}, status="pending", file="v.json", record="article:1", field="text",
+                offset=0, length=3, original="te~t", replacement="test", category="misread_letter", rule_id="dict-unique",
+                rationale="r", confidence=0.97, context_before="", context_after="", base_commit=BASE_COMMIT, blob="x")
+    base.update(kw)
+    base["length"] = len(base["original"])
+    return base
+
+
+class Validator(unittest.TestCase):
+    def ok(self, **kw):
+        return validate.check_row(row(**kw))
+
+    def test_good_edit(self):
+        self.assertEqual(self.ok(original="te~t", replacement="test"), [])
+
+    def test_alignment_blames_the_damaged_glyph(self):
+        self.assertEqual(validate.changed_regions("fii·st", "first"), [("i·", "r")])
+        self.assertEqual(validate.changed_regions("righteousne~s", "righteousness"), [("~", "s")])
+
+    def test_real_letter_may_not_change(self):
+        self.assertTrue(self.ok(original="tent", replacement="test"))
+
+    def test_modernisation_denied(self):
+        self.assertTrue(any("moderni" in p for p in self.ok(original="sh~w", replacement="show")) or
+                        any("moderni" in p for p in validate.check_row(row(original="shew", replacement="show"))))
+
+    def test_replacement_may_not_contain_damage(self):
+        self.assertTrue(self.ok(original="te~t", replacement="te~s"))
+
+    def test_interleave_never_accepted(self):
+        self.assertTrue(validate.check_row(row(category="column_interleave", status="accepted", original="a- b", replacement="ab")))
+
+    def test_distance_cap(self):
+        self.assertTrue(self.ok(original="a~~~~~b", replacement="abcdefgh"))
+
+    def test_hyphen_join_shape(self):
+        good = row(category="hyphenation", rule_id="hyphen-join", original="Bi-\n\nble", replacement="Bible")
+        self.assertEqual(validate.check_row(good), [])
+        bad = row(category="hyphenation", rule_id="hyphen-join", original="Bi-\n\nble", replacement="Bibel")
+        self.assertTrue(validate.check_row(bad))
+
+    def test_span_and_context_checked_against_text(self):
+        r = row(offset=2, original="te~t", replacement="test", context_before="x ", context_after=" y")
+        self.assertEqual(validate.check_row(r, "x te~t y"), [])
+        self.assertTrue(validate.check_row(r, "x te~u y"))
+        self.assertTrue(validate.check_row(r, "z te~t y"))
+
+    def test_overlap_detected(self):
+        rows = [row(id="a", offset=0, original="te~t", replacement="test"), row(id="b", offset=2, original="~t", replacement="st")]
+        probs = validate.validate_rows(rows, texts={("v.json", "article:1"): "te~t"})
+        self.assertTrue(any("overlaps" in p for v in probs.values() for p in v))
+
+
+class Apply(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        t1 = "Hello te~t wor-\n\nld and so on."
+        self.t1 = t1
+        vol = {"series": "s", "sermons": [{"number_in_volume": "1", "title": "T", "text": t1,
+                                           "page_breaks": [{"page": 2, "offset": t1.index("ld and")}, {"page": 3, "offset": len(t1) - 3}]}],
+               "full_text": "X" + t1 + "Y"}
+        (self.d / "v.json").write_text(dump_volume(vol), encoding="utf-8")
+        blob = subprocess.check_output(["git", "hash-object", str(self.d / "v.json")], text=True).strip()
+        a = t1.index("te~t")
+        b = t1.index("wor-")
+        self.rows = [
+            row(id="A-1", file="v.json", record="sermon:1", offset=a, original="te~t", replacement="test", context_before=t1[a - 6:a], context_after=t1[a + 4:a + 10], blob=blob, status="accepted"),
+            row(id="A-2", file="v.json", record="sermon:1", offset=b, original="wor-\n\nld", replacement="world", category="hyphenation", rule_id="hyphen-join",
+                context_before=t1[b - 6:b], context_after=t1[b + 8:b + 14], blob=blob, status="accepted")]
+
+    def test_roundtrip(self):
+        rep = apply_mod.apply(self.rows, self.d)
+        new = json.loads((self.d / "v.json").read_text())
+        s = new["sermons"][0]
+        self.assertEqual(s["text"], "Hello test world and so on.")
+        self.assertEqual(new["full_text"], "X" + s["text"] + "Y")
+        self.assertEqual(s["page_breaks"][0]["offset"], s["text"].index("ld and"))   # break stays at the right-hand fragment
+        self.assertEqual(s["page_breaks"][1]["offset"], len(s["text"]) - 3)
+        self.assertEqual(rep["applied"], 2)
+        self.assertTrue(all(r["status"] == "applied" for r in self.rows))
+        self.assertEqual((self.d / "v.json").read_text(), dump_volume(new))            # byte-exact writer
+
+    def test_only_accepted_rows_apply(self):
+        self.rows[0]["status"] = "rejected"
+        apply_mod.apply(self.rows, self.d)
+        self.assertIn("te~t", json.loads((self.d / "v.json").read_text())["sermons"][0]["text"])
+
+    def test_all_or_nothing(self):
+        self.rows[1]["original"] = "wor-\n\nlx"
+        before = (self.d / "v.json").read_text()
+        with self.assertRaises(apply_mod.ApplyError):
+            apply_mod.apply(self.rows, self.d)
+        self.assertEqual((self.d / "v.json").read_text(), before)
+
+    def test_refuses_when_file_changed_since_pin(self):
+        p = self.d / "v.json"
+        p.write_text(p.read_text().replace("Hello", "Jello"))
+        with self.assertRaises(apply_mod.ApplyError):
+            apply_mod.apply(self.rows, self.d)
+
+    def test_dry_run_writes_nothing(self):
+        before = (self.d / "v.json").read_text()
+        apply_mod.apply(self.rows, self.d, dry_run=True)
+        self.assertEqual((self.d / "v.json").read_text(), before)
+        self.assertTrue(all(r["status"] == "accepted" for r in self.rows))
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        t = "A" * 300 + " the righteou~ness of God " + "B" * 300
+        vol = {"series": "s", "articles": [{"article_number": 1, "text": t}], "full_text": t}
+        (self.d / "v.json").write_text(dump_volume(vol), encoding="utf-8")
+        a = t.index("righteou~ness")
+        self.cand = dict(id="C-t-a1-%d" % a, **{"pass": "A"}, status="candidate", file="v.json", record="article:1", field="text",
+                         offset=a, length=13, original="righteou~ness", replacement=None, category="other", rule_id="unresolved-ambiguous",
+                         rationale="x", confidence=None, context_before=t[a - 40:a], context_after=t[a + 13:a + 53],
+                         base_commit=BASE_COMMIT, blob="x", cls="ambiguous", candidates=["righteousness"])
+
+    def _results(self, answer):
+        man = batch.export_requests([self.cand], self.d / "out", self.d)
+        key = man["requests"][0]["key"]
+        res = self.d / "results.jsonl"
+        res.write_text(json.dumps({"key": key, "response": {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]}}) + "\n")
+        return man, res
+
+    def test_export_shape(self):
+        man = batch.export_requests([self.cand], self.d / "out", self.d)
+        line = json.loads((self.d / "out/requests.jsonl").read_text().splitlines()[0])
+        self.assertEqual(set(line), {"key", "request"})
+        self.assertIn("[[T1:righteou~ness]]", line["request"]["contents"][0]["parts"][0]["text"])
+        self.assertEqual(line["request"]["generation_config"]["response_mime_type"], "application/json")
+        self.assertEqual(man["targets"], 1)
+
+    def test_import_maps_by_id_and_validates(self):
+        man, res = self._results([{"id": self.cand["id"], "replacement": "righteousness", "category": "misread_letter", "rationale": "ok", "confidence": 0.9}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual((rep["pending"], rep["blocked"]), (1, 0))
+        self.assertEqual(rows[0]["status"], "pending")
+        self.assertEqual(rows[0]["pass"], "B")
+
+    def test_import_blocks_unsafe_answers(self):
+        man, res = self._results([{"id": self.cand["id"], "replacement": "wickedness and more", "category": "misread_letter", "rationale": "", "confidence": 0.9},
+                                  {"id": "C-unknown", "replacement": "x", "category": "other", "rationale": "", "confidence": 1}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual(rep["blocked"], 1)
+        self.assertEqual(rep["unknown_id"], 1)
+        self.assertEqual(rows[0]["status"], "blocked")
+
+    def test_null_answer_stays_candidate(self):
+        man, res = self._results([{"id": self.cand["id"], "replacement": None, "category": "other", "rationale": "", "confidence": 0}])
+        rows, rep = batch.import_results(res, [self.cand], man, self.d)
+        self.assertEqual((rows, rep["null"]), ([], 1))
+
+    def test_estimate_batch_is_half(self):
+        e = batch.estimate(1000, 500000, 3000)
+        for m, c in e["costs"].items():
+            self.assertAlmostEqual(c["low"]["batch"] * 2, c["low"]["standard"], delta=0.02)
+
+
+class Render(unittest.TestCase):
+    def test_script_breaking_text_is_escaped(self):
+        d = Path(tempfile.mkdtemp())
+        r = row(original="</script><b>", replacement="x", context_before="a\u2028b")
+        render.render([r], [], d / "r.html")
+        html = (d / "r.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count("</script>"), 1)
+        self.assertNotIn("\u2028", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,331 @@
+{
+ "scope": "all-st",
+ "base_commit": "7786ab15420d08213a8088dc435410c78de89bcf",
+ "volumes": 28,
+ "tokens": 10824197,
+ "dirty_tokens": 148093,
+ "dirty_by_class": {
+  "ambiguous": 7824,
+  "fixed_unique": 19700,
+  "fixed_context": 4254,
+  "fixed_hyphen": 374,
+  "complex": 31097,
+  "trailing_mark": 13809,
+  "debris": 18301,
+  "noword": 23471,
+  "fixed_dominant": 1219,
+  "name": 447,
+  "table": 26485,
+  "fixed_title": 1112
+ },
+ "fixed_tokens": 26659,
+ "fixed_share_of_dirty": 0.18,
+ "fixable_pool": 89498,
+ "fixed_share_of_fixable": 0.2979,
+ "edits_by_rule": {
+  "hyphenation/hyphen-join": 103,
+  "misread_letter/dict-context": 4254,
+  "misread_letter/dict-dominant": 1219,
+  "misread_letter/dict-unique": 19149,
+  "misread_letter/title-mr": 2013,
+  "spacing/hyphen-keep": 75,
+  "stray_symbol/dict-unique": 551
+ },
+ "hyphen": {
+  "fixed": 178,
+  "hyphen_ambiguous": 14437
+ },
+ "unresolved": {
+  "ambiguous": 7824,
+  "complex": 31097,
+  "trailing_mark": 13809,
+  "debris": 18301,
+  "noword": 23471,
+  "hyphen_ambiguous": 14437,
+  "name": 447,
+  "table": 26485
+ },
+ "scenarios": {
+  "core": {
+   "requests": 576,
+   "windows": 23005,
+   "chars": 17527522,
+   "targets": 62839,
+   "tokens": {
+    "low": {
+     "input_tokens": 5912086,
+     "output_tokens": 3141950
+    },
+    "high": {
+     "input_tokens": 7372713,
+     "output_tokens": 6592700
+    }
+   },
+   "costs": {
+    "gemini-4-hydrogen": {
+     "low": {
+      "standard": 32.43,
+      "batch": 16.22
+     },
+     "high": {
+      "standard": 60.5,
+      "batch": 30.25
+     }
+    },
+    "gemini-3.8-flash (to 31 Dec 2026)": {
+     "low": {
+      "standard": 16.22,
+      "batch": 8.11
+     },
+     "high": {
+      "standard": 30.25,
+      "batch": 15.13
+     }
+    },
+    "gemini-3.8-flash (from 1 Jan 2027)": {
+     "low": {
+      "standard": 32.43,
+      "batch": 16.22
+     },
+     "high": {
+      "standard": 60.5,
+      "batch": 30.25
+     }
+    },
+    "gemini-3.5-flash-lite": {
+     "low": {
+      "standard": 9.63,
+      "batch": 4.81
+     },
+     "high": {
+      "standard": 18.69,
+      "batch": 9.35
+     }
+    },
+    "gemini-3.1-flash-lite": {
+     "low": {
+      "standard": 6.19,
+      "batch": 3.1
+     },
+     "high": {
+      "standard": 11.73,
+      "batch": 5.87
+     }
+    },
+    "gemini-2.5-flash-lite": {
+     "low": {
+      "standard": 1.85,
+      "batch": 0.92
+     },
+     "high": {
+      "standard": 3.37,
+      "batch": 1.69
+     }
+    }
+   }
+  },
+  "core+marks": {
+   "requests": 657,
+   "windows": 26251,
+   "chars": 20971817,
+   "targets": 76648,
+   "tokens": {
+    "low": {
+     "input_tokens": 7058088,
+     "output_tokens": 3832400
+    },
+    "high": {
+     "input_tokens": 8805740,
+     "output_tokens": 7770050
+    }
+   },
+   "costs": {
+    "gemini-4-hydrogen": {
+     "low": {
+      "standard": 39.33,
+      "batch": 19.67
+     },
+     "high": {
+      "standard": 71.48,
+      "batch": 35.74
+     }
+    },
+    "gemini-3.8-flash (to 31 Dec 2026)": {
+     "low": {
+      "standard": 19.67,
+      "batch": 9.83
+     },
+     "high": {
+      "standard": 35.74,
+      "batch": 17.87
+     }
+    },
+    "gemini-3.8-flash (from 1 Jan 2027)": {
+     "low": {
+      "standard": 39.33,
+      "batch": 19.67
+     },
+     "high": {
+      "standard": 71.48,
+      "batch": 35.74
+     }
+    },
+    "gemini-3.5-flash-lite": {
+     "low": {
+      "standard": 11.7,
+      "batch": 5.85
+     },
+     "high": {
+      "standard": 22.07,
+      "batch": 11.03
+     }
+    },
+    "gemini-3.1-flash-lite": {
+     "low": {
+      "standard": 7.51,
+      "batch": 3.76
+     },
+     "high": {
+      "standard": 13.86,
+      "batch": 6.93
+     }
+    },
+    "gemini-2.5-flash-lite": {
+     "low": {
+      "standard": 2.24,
+      "batch": 1.12
+     },
+     "high": {
+      "standard": 3.99,
+      "batch": 1.99
+     }
+    }
+   }
+  },
+  "everything": {
+   "requests": 692,
+   "windows": 27665,
+   "chars": 28674272,
+   "targets": 135871,
+   "tokens": {
+    "low": {
+     "input_tokens": 9852542,
+     "output_tokens": 6793550
+    },
+    "high": {
+     "input_tokens": 12242065,
+     "output_tokens": 10943300
+    }
+   },
+   "costs": {
+    "gemini-4-hydrogen": {
+     "low": {
+      "standard": 65.73,
+      "batch": 32.87
+     },
+     "high": {
+      "standard": 100.44,
+      "batch": 50.22
+     }
+    },
+    "gemini-3.8-flash (to 31 Dec 2026)": {
+     "low": {
+      "standard": 32.87,
+      "batch": 16.43
+     },
+     "high": {
+      "standard": 50.22,
+      "batch": 25.11
+     }
+    },
+    "gemini-3.8-flash (from 1 Jan 2027)": {
+     "low": {
+      "standard": 65.73,
+      "batch": 32.87
+     },
+     "high": {
+      "standard": 100.44,
+      "batch": 50.22
+     }
+    },
+    "gemini-3.5-flash-lite": {
+     "low": {
+      "standard": 19.94,
+      "batch": 9.97
+     },
+     "high": {
+      "standard": 31.03,
+      "batch": 15.52
+     }
+    },
+    "gemini-3.1-flash-lite": {
+     "low": {
+      "standard": 12.65,
+      "batch": 6.33
+     },
+     "high": {
+      "standard": 19.48,
+      "batch": 9.74
+     }
+    },
+    "gemini-2.5-flash-lite": {
+     "low": {
+      "standard": 3.7,
+      "batch": 1.85
+     },
+     "high": {
+      "standard": 5.6,
+      "batch": 2.8
+     }
+    }
+   }
+  }
+ },
+ "seconds": 29.0,
+ "pricing": {
+  "sources": [
+   "https://ai.google.dev/gemini-api/docs/pricing",
+   "https://ai.google.dev/gemini-api/docs/batch-api"
+  ],
+  "prices": {
+   "gemini-4-hydrogen": {
+    "inp": 1.5,
+    "out": 7.5,
+    "note": "Gemini 4 Hydrogen"
+   },
+   "gemini-3.8-flash (to 31 Dec 2026)": {
+    "inp": 0.75,
+    "out": 3.75,
+    "note": "introductory price"
+   },
+   "gemini-3.8-flash (from 1 Jan 2027)": {
+    "inp": 1.5,
+    "out": 7.5,
+    "note": "list price"
+   },
+   "gemini-3.5-flash-lite": {
+    "inp": 0.3,
+    "out": 2.5,
+    "note": "current Flash-Lite"
+   },
+   "gemini-3.1-flash-lite": {
+    "inp": 0.25,
+    "out": 1.5,
+    "note": "previous Flash-Lite"
+   },
+   "gemini-2.5-flash-lite": {
+    "inp": 0.1,
+    "out": 0.4,
+    "note": "cheapest listed, older generation"
+   }
+  },
+  "assumptions": {
+   "system_tokens": 650,
+   "per_target_in": 14,
+   "per_window_in": 12,
+   "per_target_out": 50,
+   "think_per_window": 150,
+   "windows_per_request": 40
+  }
+ }
+}
