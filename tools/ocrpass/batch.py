@@ -23,21 +23,22 @@ from common import BASE_COMMIT, ROOT, read_volume, records
 import passa
 import validate
 
-PROMPT_VERSION = "ocrB-2"
+PROMPT_VERSION = "ocrB-3"
 WINDOWS_PER_REQUEST = 40
+MAX_OUTPUT_TOKENS = 16384        # a request needs ~5k; a runaway (live run 47894216192: 4 of 22 requests looped to 65k) is cut off early
 
 SYSTEM_PROMPT = """You repair OCR damage in a scan of C. H. Spurgeon's Victorian magazine, The Sword and the Trowel. You are shown passages in which damaged words are marked [[#N:damaged text]], and below each passage a list of targets "#N text=... (possible words ...)". Answer for every target number N.
 
 How to decide
 1. Read the whole sentence and choose the word that makes the best sense there. The "possible words" are only hints taken from the volume's vocabulary; they may be wrong or may leave out the right word.
 2. Be most careful with short or ambiguous words (to/so/no/do, in/on/an, by/my, and/end/find, he/we/be, the/thy). Decide by the grammar and meaning of the sentence. If you are not sure, answer null. A null is always better than a wrong word.
-3. Change only the damaged characters. Replace glyph noise (~ _ . : ; , digits, braces, backslashes, middle dots) with the letters it stands for; keep every correct letter.
-4. NEVER modernise. Keep period spelling and grammar (shew, to-day, labour, honour, thee, thou, hath, doth, whilst) and keep the capital letters the page would have. Do not turn an old word into a modern one.
+3. Change only the damaged characters. Replace glyph noise (~ _ . : ; , digits, braces, backslashes, middle dots) with the letters it stands for; keep every correct letter. Keep real punctuation that belongs to the text (a trailing comma, full stop, quote or bracket stays in your replacement).
+4. NEVER modernise or Americanise. Keep period and British spelling and grammar (shew, to-day, labour, honour, behaviour, Saviour, favour, thee, thou, hath, doth, whilst) and keep the capital letters the page would have. Do not turn an old word into a modern one.
 5. Keep the period, Baptist and theological vocabulary. Words such as communion, strict communion, open communion, baptism, immersion, believer's baptism, paedobaptist, dissenter, nonconformist, antinomian, Calvinism, atonement, sanctification, covenant, redemption are normal here: do not replace them with look-alikes (for example communion is not communism).
 6. If a target is two words joined by a middle dot or bullet (engaged.in), answer the two words with a single space. If the target is page furniture, a table, a running header or hopeless garbage, answer null.
 7. A replacement is the corrected text of that target only, never the surrounding passage.
 
-Output: JSON only, a list with one object per target: {"n": <the target number, exactly as shown>, "replacement": <string or null>, "why": <at most 8 words>, "confidence": <0..1>}. Never invent or change numbers; every n must be one of the shown targets."""
+Output: JSON only, a list with one object per target: {"n": <the target number, exactly as shown>, "replacement": <string or null>}. No other keys and no explanations. Never invent or change numbers; every n must be one of the shown targets."""
 
 RESPONSE_SCHEMA = {
     "type": "ARRAY",
@@ -46,8 +47,6 @@ RESPONSE_SCHEMA = {
         "properties": {
             "n": {"type": "INTEGER"},
             "replacement": {"type": "STRING", "nullable": True},
-            "why": {"type": "STRING"},
-            "confidence": {"type": "NUMBER"},
         },
         "required": ["n", "replacement"],
     },
@@ -114,7 +113,7 @@ def export_requests(cands, out_dir, root=ROOT, classes=None, per_request=WINDOWS
         prompt, order = _prompt(group)
         req = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-               "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+               "generationConfig": {"temperature": 0, "maxOutputTokens": MAX_OUTPUT_TOKENS, "responseMimeType": "application/json",
                                     "responseSchema": RESPONSE_SCHEMA}}
         lines.append(json.dumps({"key": key, "request": req}, ensure_ascii=False))
         manifest_reqs.append(dict(key=key, windows=len(group), targets=order, chars=sum(w["b"] - w["a"] for w in group)))
@@ -123,6 +122,31 @@ def export_requests(cands, out_dir, root=ROOT, classes=None, per_request=WINDOWS
                     requests=manifest_reqs, targets=sum(len(r["targets"]) for r in manifest_reqs))
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return manifest
+
+
+def parse_answers(txt):
+    """Parse the model's JSON list. If the output was cut off (token limit) keep every complete leading object.
+    Returns (answers, truncated)."""
+    try:
+        v = json.loads(txt)
+        return (v, False) if isinstance(v, list) else (None, False)
+    except Exception:
+        pass
+    dec, i, out = json.JSONDecoder(), (txt or "").find("[") + 1, []
+    if i == 0:
+        return None, True
+    while True:
+        while i < len(txt) and txt[i] in " \n\r\t,":
+            i += 1
+        try:
+            obj, i = dec.raw_decode(txt, i)
+        except Exception:
+            break
+        if isinstance(obj, dict) and "n" in obj:
+            out.append(obj)
+        else:
+            break
+    return (out or None), True
 
 
 def _answer_text(resp):
@@ -194,7 +218,7 @@ def import_results(results_path, cands, manifest, root=ROOT):
     by_key = {r["key"]: r["targets"] for r in manifest["requests"]}
     expected = {t for r in manifest["requests"] for t in r["targets"]}
     rows, rep = [], dict(answered=0, null=0, pending=0, blocked=0, unknown_id=0, missing=0, bad_response=0, by_index=0, exact=0,
-                         remapped=0, conflict=0, duplicate=0, unchanged=0, bad_index=0, ambiguous_id=0)
+                         remapped=0, conflict=0, duplicate=0, unchanged=0, bad_index=0, ambiguous_id=0, truncated=0)
     texts, got = {}, {}
     for line in Path(results_path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
@@ -202,10 +226,10 @@ def import_results(results_path, cands, manifest, root=ROOT):
         item = json.loads(line)
         targets = by_key.get(item.get("key"))
         txt = _answer_text(item)
-        try:
-            answers = json.loads(txt) if txt else None
-            assert isinstance(answers, list) and targets is not None
-        except Exception:
+        answers, cut = parse_answers(txt) if txt else (None, False)
+        if cut:
+            rep["truncated"] += 1
+        if not isinstance(answers, list) or targets is None:
             rep["bad_response"] += 1
             continue
         for ans in answers:
@@ -246,7 +270,7 @@ def import_results(results_path, cands, manifest, root=ROOT):
         row = dict(c)
         row.update({"id": "B" + c["id"][1:], "pass": "B", "status": "pending", "replacement": repl,
                     "category": derive_category(c["original"], repl),
-                    "rule_id": "gemini-batch", "rationale": str(ans.get("why") or ans.get("rationale") or "")[:300],
+                    "rule_id": "gemini-batch", "rationale": str(ans.get("why") or ans.get("rationale") or "Gemini choice from the sentence")[:300],
                     "confidence": conf if isinstance(conf, (int, float)) and not isinstance(conf, bool) and 0 <= conf <= 1 else 0.5,
                     "model": manifest["model"], "prompt_version": manifest["prompt_version"]})
         for k in ("cls", "candidates"):
