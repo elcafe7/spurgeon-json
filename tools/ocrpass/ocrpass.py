@@ -210,6 +210,14 @@ def cmd_passb_export(a):
     classes = passa.SCENARIOS[a.scenario]
     man = batch.export_requests(cands, a.out_dir, root, classes, a.per_request, a.model)
     print(f"{man['windows']} windows, {man['targets']} targets, {len(man['requests'])} requests -> {a.out_dir}/requests.jsonl")
+    est = batch.estimate_for_manifest(man, a.model)
+    (Path(a.out_dir) / "estimate.json").write_text(json.dumps(est, indent=1), encoding="utf-8")
+    if est.get("priced"):
+        print(f"estimate for {a.model}: {est['tokens']['low']['input_tokens']:,}-{est['tokens']['high']['input_tokens']:,} input tokens, "
+              f"{est['tokens']['low']['output_tokens']:,}-{est['tokens']['high']['output_tokens']:,} output tokens; "
+              f"batch ${est['low']['batch']:.2f}-${est['high']['batch']:.2f} (standard ${est['low']['standard']:.2f}-${est['high']['standard']:.2f})")
+    else:
+        print(f"no price on file for {a.model}; token estimate only (estimate.json)")
 
 
 def cmd_passb_import(a):

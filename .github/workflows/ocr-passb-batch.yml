@@ -1,0 +1,191 @@
+name: OCR Pass B (Gemini batch)
+
+# Manual only. Nothing here runs on push, pull_request or a schedule, and nothing here commits, pushes, merges
+# or writes to the repository: it only produces artifacts (requests, results, pending/blocked sidecar rows) for review.
+on:
+  workflow_dispatch:
+    inputs:
+      volume:
+        description: Sword and the Trowel volume year (four digits)
+        type: string
+        default: '1865'
+      model:
+        description: Gemini model for the batch job
+        type: string
+        default: gemini-2.5-flash-lite
+      scenario:
+        description: Which leftover classes to send (core = ambiguous, no-word, complex, names)
+        type: choice
+        options:
+          - core
+          - core+marks
+          - everything
+        default: core
+      dry_run:
+        description: Dry run (default). Export, check, and print the cost estimate; no key is used and nothing is sent. Untick to submit the batch job.
+        type: boolean
+        default: true
+      max_requests:
+        description: Hard cap on batch requests (about 40 windows each). The run stops before sending if the export is larger.
+        type: string
+        default: '30'
+      windows_per_request:
+        description: Windows per request
+        type: string
+        default: '40'
+      batch_job:
+        description: Resume. A batches/... name from an earlier run of this workflow. Skips the export upload and submit, and only collects.
+        type: string
+        default: ''
+      poll_minutes:
+        description: How long this run waits for the job (minutes, max 340). If the job is still running, re-run with batch_job set.
+        type: string
+        default: '330'
+
+permissions:
+  contents: read
+
+# one run at a time: two overlapping runs could submit two paid jobs
+concurrency:
+  group: ocr-passb-batch
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  run:
+    name: Export, submit, collect, import
+    # owner-only, and only in this repository
+    if: github.event.sender.login == github.repository_owner && github.repository == 'elcafe7/spurgeon-json'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    env:
+      VOLUME: ${{ inputs.volume }}
+      MODEL: ${{ inputs.model }}
+      SCENARIO: ${{ inputs.scenario }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      MAX_REQUESTS: ${{ inputs.max_requests }}
+      PER_REQUEST: ${{ inputs.windows_per_request }}
+      BATCH_JOB: ${{ inputs.batch_job }}
+      POLL_MINUTES: ${{ inputs.poll_minutes }}
+      OUT: passb-out
+    steps:
+      - name: Check out (read-only, no credentials kept)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Check inputs
+        env:
+          HAVE_KEY: ${{ secrets.GEMINI_API_KEY != '' && 'yes' || 'no' }}
+        run: |
+          set -euo pipefail
+          num() {
+            if [[ ! "$2" =~ ^[0-9]{1,3}$ ]] || (( 10#$2 < $3 || 10#$2 > $4 )); then
+              echo "::error::$1 must be a whole number from $3 to $4"; exit 1
+            fi
+          }
+          [[ "$VOLUME" =~ ^[0-9]{4}$ ]] || { echo "::error::volume must be four digits"; exit 1; }
+          [[ -f "sword-and-the-trowel/sword-and-the-trowel-$VOLUME.json" ]] || { echo "::error::no such volume: $VOLUME"; exit 1; }
+          [[ "$MODEL" =~ ^gemini-[a-z0-9][a-z0-9.-]{1,50}$ ]] || { echo "::error::odd model name"; exit 1; }
+          [[ "$SCENARIO" =~ ^(core|core\+marks|everything)$ ]] || { echo "::error::bad scenario"; exit 1; }
+          [[ "$DRY_RUN" =~ ^(true|false)$ ]] || { echo "::error::bad dry_run"; exit 1; }
+          num max_requests "$MAX_REQUESTS" 1 100
+          num windows_per_request "$PER_REQUEST" 1 100
+          num poll_minutes "$POLL_MINUTES" 1 340
+          [[ -z "$BATCH_JOB" || "$BATCH_JOB" =~ ^batches/[A-Za-z0-9_-]{1,64}$ ]] || { echo "::error::batch_job must look like batches/abc123"; exit 1; }
+          if [[ "$DRY_RUN" == "false" && "$HAVE_KEY" != "yes" ]]; then
+            echo "::error::dry_run is off but the GEMINI_API_KEY Actions secret is not set"; exit 1
+          fi
+          if [[ "$DRY_RUN" == "true" && -n "$BATCH_JOB" ]]; then
+            echo "::error::batch_job needs dry_run=false (it collects a job)"; exit 1
+          fi
+          mkdir -p "$OUT"
+
+      - name: Scan volume and export Pass B requests (offline, no key)
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" --cands "$OUT/candidates.jsonl" scan --scope "st:$VOLUME"
+          python3 tools/ocrpass/ocrpass.py --cands "$OUT/candidates.jsonl" passb-export \
+            --scenario "$SCENARIO" --out-dir "$OUT" --per-request "$PER_REQUEST" --model "$MODEL"
+          python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" validate
+
+      - name: Check request shape and the request cap (offline)
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/gemini_batch.py check "$OUT/requests.jsonl" --max-requests "$MAX_REQUESTS"
+          python3 tools/ocrpass/ci_summary.py export "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Submit the batch job (the only step that creates anything at Google)
+        id: submit
+        if: ${{ !inputs.dry_run && inputs.batch_job == '' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/gemini_batch.py submit "$OUT/requests.jsonl" --model "$MODEL" \
+            --display-name "ocrpass-$VOLUME-$GITHUB_RUN_ID" --max-requests "$MAX_REQUESTS" --out "$OUT/job.json"
+          python3 tools/ocrpass/ci_summary.py job "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for the job
+        id: wait
+        if: ${{ !inputs.dry_run }}
+        timeout-minutes: 345
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JOB: ${{ steps.submit.outputs.job || inputs.batch_job }}
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/gemini_batch.py wait --job "$JOB" --timeout-minutes "$POLL_MINUTES" --interval-seconds 60
+          echo "job=$JOB" >> "$GITHUB_OUTPUT"
+
+      - name: Job did not finish cleanly
+        if: ${{ !inputs.dry_run && steps.wait.outputs.state != 'SUCCEEDED' }}
+        env:
+          STATE: ${{ steps.wait.outputs.state }}
+          JOB: ${{ steps.wait.outputs.job }}
+        run: |
+          set -euo pipefail
+          case "$STATE" in
+            PENDING|RUNNING|UNKNOWN)
+              echo "::warning::$JOB is still $STATE at Google. Re-run this workflow with dry_run=false and batch_job=$JOB to collect it. Do not submit again."
+              echo "Job \`$JOB\` is still **$STATE**. Re-run with \`batch_job=$JOB\` to collect it." >> "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "::error::$JOB ended as $STATE"; exit 1 ;;
+          esac
+
+      - name: Download the results
+        id: fetch
+        if: ${{ !inputs.dry_run && steps.wait.outputs.state == 'SUCCEEDED' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JOB: ${{ steps.wait.outputs.job }}
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/gemini_batch.py fetch --job "$JOB" --out "$OUT/results.jsonl"
+
+      - name: Import results into pending/blocked sidecar rows (offline, no key)
+        if: ${{ !inputs.dry_run && steps.fetch.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 tools/ocrpass/ocrpass.py --edits "$OUT/passA-scan.jsonl" --cands "$OUT/candidates.jsonl" passb-import "$OUT/results.jsonl" \
+            --manifest "$OUT/manifest.json" --out "$OUT/passB-rows.jsonl" | tee "$OUT/import-report.txt"
+          python3 tools/ocrpass/ci_summary.py import "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload requests, results and sidecar rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ocr-passb-${{ inputs.volume }}-${{ github.run_id }}
+          path: passb-out/
+          retention-days: 30
+          if-no-files-found: ignore
